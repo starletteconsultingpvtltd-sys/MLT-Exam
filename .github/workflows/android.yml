@@ -30,6 +30,9 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         run: gradle assembleDebug --stacktrace --info
 
       - name: Upload APK
