@@ -196,7 +196,7 @@ private object AuthApi {
     suspend fun getQuestions(token: String): org.json.JSONArray = withContext(Dispatchers.IO) {
         check(base.startsWith("https://") && apiKey.isNotBlank()) { "Supabase config missing." }
         val request = Request.Builder()
-            .url(base + "/rest/v1/questions?select=id,subject,topic,question_text,options,correct_option,explanation,difficulty&is_published=eq.true&order=created_at.desc")
+            .url(base + "/rest/v1/questions?select=id,subject,topic,question_text,options,difficulty&is_published=eq.true&order=created_at.desc")
             .header("apikey", apiKey)
             .header("Authorization", "Bearer " + token)
             .header("Accept", "application/json")
@@ -207,6 +207,10 @@ private object AuthApi {
             org.json.JSONArray(raw)
         }
     }
+
+    suspend fun checkPracticeAnswer(token: String, questionId: String, selectedOption: Int): JSONObject =
+        post("/rest/v1/rpc/check_practice_answer",
+            JSONObject().put("p_question_id", questionId).put("p_selected_option", selectedOption), token)
 
     suspend fun importQuestions(token: String, rows: org.json.JSONArray): Int {
         val inserted = insertRows("/rest/v1/questions", rows, token)
@@ -630,12 +634,17 @@ private fun PerformanceScreen(results: org.json.JSONArray, onBack: () -> Unit) {
 @Composable
 private fun PracticeScreen(
     questions: org.json.JSONArray,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onCheckAnswer: suspend (String, Int) -> JSONObject
 ) {
     var selectedSubject by remember { mutableStateOf("All") }
     var index by remember { mutableIntStateOf(0) }
     var selected by remember { mutableIntStateOf(-1) }
     var checked by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var answerResult by remember { mutableStateOf<JSONObject?>(null) }
+    var answerError by remember { mutableStateOf("") }
+    val practiceScope = rememberCoroutineScope()
     val subjects = remember(questions.length()) {
         val values = linkedSetOf("All")
         for (i in 0 until questions.length()) values.add(questions.optJSONObject(i)?.optString("subject").orEmpty())
@@ -660,7 +669,7 @@ private fun PracticeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     subjects.forEach { subject ->
                         FilterChip(selected = selectedSubject == subject, onClick = {
-                            selectedSubject = subject; index = 0; selected = -1; checked = false
+                            selectedSubject = subject; index = 0; selected = -1; checked = false; answerResult = null; answerError = ""
                         }, label = { Text(subject) })
                     }
                 }
@@ -685,8 +694,10 @@ private fun PracticeScreen(
                         Text(item.optString("question_text"), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp)
                         for (i in 0 until minOf(options.length(), 4)) {
                             val label = listOf("A", "B", "C", "D")[i]
-                            val isCorrect = checked && i == item.optInt("correct_option", -1)
-                            val isWrong = checked && selected == i && i != item.optInt("correct_option", -1)
+                            val result = answerResult
+                            val correctOption = result?.optInt("correct_option", -1) ?: -1
+                            val isCorrect = checked && i == correctOption
+                            val isWrong = checked && selected == i && i != correctOption
                             val bg = when { isCorrect -> Color(0xFFE4F5E9); isWrong -> Color(0xFFFFE9E7); selected == i -> Color(0xFFECE7FF); else -> Canvas }
                             Surface(
                                 modifier = Modifier.fillMaxWidth().clickable(enabled = !checked) { selected = i },
@@ -700,24 +711,37 @@ private fun PracticeScreen(
                             }
                         }
                         if (checked) {
-                            val correct = selected == item.optInt("correct_option", -1)
+                            val result = answerResult
+                            val correct = result?.optBoolean("is_correct", false) == true
                             Text(if (correct) "Correct answer! 🎉" else "Not quite. Try the next question.",
                                 color = if (correct) Color(0xFF267343) else Color(0xFFB3261E), fontWeight = FontWeight.Bold)
-                            if (item.optString("explanation").isNotBlank()) {
-                                Text("Explanation: " + item.optString("explanation"), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            val explanation = result?.optString("explanation").orEmpty()
+                            if (explanation.isNotBlank()) {
+                                Text("Explanation: $explanation", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
                             }
+                            if (answerError.isNotBlank()) Text(answerError, color = Color(0xFFB3261E), fontSize = 12.sp)
                         }
                         Button(
                             onClick = {
-                                if (!checked) checked = true
-                                else {
+                                if (!checked) {
+                                    checking = true
+                                    answerError = ""
+                                    practiceScope.launch {
+                                        try {
+                                            answerResult = onCheckAnswer(item.optString("id"), selected)
+                                            checked = true
+                                        } catch (e: Exception) {
+                                            answerError = e.message ?: "Could not check answer. Please retry."
+                                        } finally { checking = false }
+                                    }
+                                } else {
                                     index = (index + 1) % filtered.size
-                                    selected = -1; checked = false
+                                    selected = -1; checked = false; answerResult = null; answerError = ""
                                 }
                             },
-                            enabled = checked || selected >= 0,
+                            enabled = !checking && (checked || selected >= 0),
                             modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) { Text(if (checked) if (index == filtered.lastIndex) "Finish / Restart" else "Next Question" else "Check Answer") }
+                        ) { Text(if (checking) "Checking..." else if (checked) if (index == filtered.lastIndex) "Finish / Restart" else "Next Question" else "Check Answer") }
                     }
                 }
             }
@@ -1019,7 +1043,11 @@ fun MltExamApp(context: Context) {
                 CircularProgressIndicator(color = Purple)
             }
         } else if (signedIn && role == "student" && showPractice) {
-            PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
+            PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false }, onCheckAnswer = { questionId, choice ->
+                val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                check(token.isNotBlank()) { "Session expired. Please sign in again." }
+                AuthApi.checkPracticeAnswer(token, questionId, choice)
+            })
         } else if (signedIn && reviewData != null) {
             AttemptReviewScreen(data = reviewData!!, onBack = { reviewData = null }, loading = loading)
         } else if (signedIn && role == "admin" && showBulkImport) {
