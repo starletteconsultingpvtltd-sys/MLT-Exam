@@ -1,6 +1,7 @@
 package com.starlette.mltexam
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
@@ -17,6 +18,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Science
@@ -28,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,6 +60,36 @@ private val Muted = Color(0xFF77718B)
 private val Canvas = Color(0xFFF7F5FC)
 private val client = OkHttpClient()
 private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+@Composable
+private fun LinkedProfilePhoto(modifier: Modifier = Modifier) {
+    var photo by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(Unit) {
+        photo = withContext(Dispatchers.IO) {
+            try {
+                val request = Request.Builder()
+                    .url("https://i.supaimg.com/2f3bf7f4-9bd6-472f-8f3a-aee640b988bf/d0c6a1fa-6e8a-476e-8f2d-3a32c794ae36.jpg")
+                    .get().build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null
+                    else response.body?.byteStream()?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                }
+            } catch (_: Exception) { null }
+        }
+    }
+    if (photo != null) {
+        Image(bitmap = photo!!, contentDescription = "Profile photo",
+            modifier = modifier.clip(CircleShape), contentScale = ContentScale.Crop)
+    } else {
+        Surface(modifier = modifier, shape = CircleShape, color = Color(0xFFE9E1FF)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("⭐", fontSize = 28.sp)
+            }
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1657,8 +1691,17 @@ fun MltExamApp(context: Context) {
                                         color = Color.White, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                                 }
-                                Text("Hello, " + accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } } + " 👋",
-                                    color = Color.White, fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    LinkedProfilePhoto(Modifier.size(64.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Hello, " + accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } } + " 👋",
+                                            color = Color.White, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Dream Big. Stay Consistent.",
+                                            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text("Every question brings you closer to your goal.",
+                                    color = Color(0xFFF0EAFF), fontSize = 12.sp, lineHeight = 17.sp)
                                 Text(if (role == "admin") "Everything in control." else "Learn today. Lead tomorrow. ✨",
                                     color = Color.White.copy(alpha = 0.96f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(if (role == "admin") "Manage question banks, publish exams and track student progress."
