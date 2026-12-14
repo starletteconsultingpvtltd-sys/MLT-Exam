@@ -3,8 +3,8 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@mipmap/mlt_exam_icon"
+        android:roundIcon="@mipmap/mlt_exam_icon"
         android:label="MLT Exam"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
