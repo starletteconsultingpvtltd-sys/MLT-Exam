@@ -1,325 +1,289 @@
-
 package com.starlette.mltexam
 
+import android.content.Context
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 private val Purple = Color(0xFF7055D9)
 private val Ink = Color(0xFF202033)
 private val Muted = Color(0xFF77778A)
 private val Canvas = Color(0xFFF7F6FC)
+private val client = OkHttpClient()
+private val jsonType = "application/json; charset=utf-8".toMediaType()
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MltExamApp() }
+        setContent { MltExamApp(applicationContext) }
+    }
+}
+
+private object SecureSession {
+    private const val alias = "mlt_exam_aes_key"
+    private const val file = "mlt_secure_session"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return gen.generateKey()
+    }
+
+    fun save(context: Context, json: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val bytes = cipher.iv + cipher.doFinal(json.toString().toByteArray())
+        context.getSharedPreferences(file, 0).edit()
+            .putString("session", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+    }
+
+    fun load(context: Context): JSONObject? = try {
+        val value = context.getSharedPreferences(file, 0).getString("session", null) ?: return null
+        val bytes = Base64.decode(value, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size))))
+    } catch (_: Exception) { clear(context); null }
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(file, 0).edit().clear().apply()
+    }
+}
+
+private object AuthApi {
+    private val base get() = BuildConfig.SUPABASE_URL.trimEnd('/')
+    private val apiKey get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+
+    private suspend fun post(path: String, data: JSONObject, token: String? = null): JSONObject =
+        withContext(Dispatchers.IO) {
+            check(base.startsWith("https://") && apiKey.isNotBlank()) {
+                "Supabase config missing. Check GitHub Actions secrets."
+            }
+            val builder = Request.Builder().url(base + path)
+                .header("apikey", apiKey).header("Content-Type", "application/json")
+                .post(data.toString().toRequestBody(jsonType))
+            if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer " + token)
+            client.newCall(builder.build()).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    val detail = try {
+                        val obj = JSONObject(raw)
+                        obj.optString("msg").ifBlank { obj.optString("message") }
+                            .ifBlank { obj.optString("error_description") }
+                    } catch (_: Exception) { "" }
+                    throw IllegalStateException(detail.ifBlank { "Request failed (" + res.code + ")." })
+                }
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }
+        }
+
+    suspend fun signup(name: String, email: String, password: String, context: Context): Boolean {
+        val result = post("/auth/v1/signup", JSONObject()
+            .put("email", email.trim()).put("password", password)
+            .put("data", JSONObject().put("full_name", name.trim())))
+        val access = result.optString("access_token")
+        if (access.isBlank()) return false
+        SecureSession.save(context, JSONObject()
+            .put("access_token", access)
+            .put("refresh_token", result.optString("refresh_token"))
+            .put("email", email.trim()))
+        return true
+    }
+
+    suspend fun login(email: String, password: String, context: Context): String {
+        val result = post("/auth/v1/token?grant_type=password",
+            JSONObject().put("email", email.trim()).put("password", password))
+        val access = result.optString("access_token")
+        check(access.isNotBlank()) { "Email verification may be required. Check your inbox." }
+        SecureSession.save(context, JSONObject()
+            .put("access_token", access).put("refresh_token", result.optString("refresh_token"))
+            .put("email", result.optJSONObject("user")?.optString("email") ?: email.trim()))
+        return access
+    }
+
+    suspend fun restore(context: Context): Pair<String, String>? {
+        val old = SecureSession.load(context) ?: return null
+        val refresh = old.optString("refresh_token")
+        if (refresh.isBlank()) { SecureSession.clear(context); return null }
+        return try {
+            val result = post("/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", refresh))
+            val access = result.optString("access_token")
+            check(access.isNotBlank())
+            val email = result.optJSONObject("user")?.optString("email") ?: old.optString("email")
+            SecureSession.save(context, JSONObject().put("access_token", access)
+                .put("refresh_token", result.optString("refresh_token", refresh)).put("email", email))
+            access to email
+        } catch (_: Exception) { SecureSession.clear(context); null }
+    }
+
+    suspend fun role(token: String): String {
+        val result = post("/rest/v1/rpc/current_user_role", JSONObject(), token)
+        val value = result.toString().trim('"')
+        return if (value == "admin") "admin" else "student"
+    }
+
+    suspend fun recover(email: String) {
+        post("/auth/v1/recover", JSONObject().put("email", email.trim()))
     }
 }
 
 @Composable
-fun MltExamApp() {
-    var selected by remember { mutableStateOf("Home") }
+fun MltExamApp(context: Context) {
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var signup by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var signedIn by remember { mutableStateOf(false) }
+    var role by remember { mutableStateOf("student") }
+    var accountEmail by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Purple,
-            onPrimary = Color.White,
-            background = Canvas,
-            surface = Color.White,
-            onSurface = Ink
-        )
-    ) {
-        Scaffold(
-            containerColor = Canvas,
-            bottomBar = {
-                NavigationBar(containerColor = Color.White) {
-                    listOf("Home", "Tests", "Results", "Profile").forEach { item ->
-                        val icon = when (item) {
-                            "Home" -> Icons.Default.Home
-                            "Tests" -> Icons.Default.MenuBook
-                            "Results" -> Icons.Default.BarChart
-                            else -> Icons.Default.Person
+    LaunchedEffect(Unit) {
+        val session = AuthApi.restore(context)
+        if (session != null) {
+            accountEmail = session.second
+            role = try { AuthApi.role(session.first) } catch (_: Exception) { "student" }
+            signedIn = true
+        }
+        loading = false
+    }
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Canvas, surface = Color.White, onSurface = Ink)) {
+        if (loading) {
+            Box(Modifier.fillMaxSize().background(Canvas), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Purple)
+            }
+        } else if (signedIn) {
+            Scaffold(containerColor = Canvas) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("MLT EXAM", color = Purple, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    Text(if (role == "admin") "Admin Dashboard" else "Welcome to MLT Exam",
+                        color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Text(accountEmail, color = Muted)
+                    Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (role == "admin") "Administrator access" else "Student account", color = Purple, fontWeight = FontWeight.Bold)
+                            Text(if (role == "admin") "Admin tools will appear here in the next module."
+                                else "Your tests, practice sets and results will appear here.", color = Ink)
                         }
-
-                        NavigationBarItem(
-                            selected = selected == item,
-                            onClick = { selected = item },
-                            icon = { Icon(icon, contentDescription = item) },
-                            label = { Text(item) }
-                        )
                     }
+                    Button(onClick = { SecureSession.clear(context); signedIn = false; password = ""; message = "Signed out." },
+                        modifier = Modifier.fillMaxWidth()) { Text("Sign Out") }
                 }
             }
-        ) { padding ->
-            when (selected) {
-                "Home" -> HomeScreen(
-                    Modifier.padding(padding),
-                    onBrowse = { selected = "Tests" }
-                )
-                "Tests" -> SimplePage(
-                    "Test Series",
-                    "Explore mock tests, practice sets and previous-year papers.",
-                    Modifier.padding(padding)
-                )
-                "Results" -> SimplePage(
-                    "My Results",
-                    "Your submitted exam results and performance analysis will appear here.",
-                    Modifier.padding(padding)
-                )
-                else -> SimplePage(
-                    "My Profile",
-                    "Student account and preferences.",
-                    Modifier.padding(padding)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    modifier: Modifier = Modifier,
-    onBrowse: () -> Unit
-) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "MLT EXAM",
-                        color = Purple,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
-                    Text(
-                        "Prepare. Practice. Perform.",
-                        color = Ink,
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Medical Laboratory Technology",
-                        color = Muted,
-                        fontSize = 13.sp
-                    )
-                }
-
-                Surface(
-                    color = Color(0xFFECE7FF),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Science,
-                        null,
-                        tint = Purple,
-                        modifier = Modifier.padding(13.dp).size(28.dp)
-                    )
-                }
-            }
-        }
-
-        item {
-            Surface(
-                color = Purple,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        "Your next goal starts here",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Build confidence with structured tests and detailed performance insights.",
-                        color = Color.White.copy(alpha = .88f)
-                    )
-                    Button(
-                        onClick = onBrowse,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Purple
-                        )
-                    ) {
-                        Text("Explore Test Series")
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Default.ArrowForward, null)
+        } else {
+            Box(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Surface(color = Color(0xFFECE7FF), shape = RoundedCornerShape(18.dp)) {
+                        Icon(Icons.Default.Science, null, tint = Purple, modifier = Modifier.padding(16.dp).size(34.dp))
                     }
+                    Text("MLT EXAM", color = Purple, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    Text(if (signup) "Create your account" else "Welcome back", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Text(if (signup) "Start your exam preparation." else "Sign in to continue.", color = Muted)
+                    Surface(color = Color.White, shape = RoundedCornerShape(22.dp), shadowElevation = 2.dp) {
+                        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (signup) OutlinedTextField(name, { name = it }, label = { Text("Full name") },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            OutlinedTextField(email, { email = it }, label = { Text("Email address") },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            OutlinedTextField(password, { password = it }, label = { Text("Password") },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                visualTransformation = PasswordVisualTransformation())
+                            if (!signup) TextButton(onClick = {
+                                if (!email.contains("@")) message = "Enter your email address first."
+                                else scope.launch {
+                                    loading = true
+                                    try { AuthApi.recover(email); message = "If the email is registered, reset instructions have been sent." }
+                                    catch (e: Exception) { message = e.message ?: "Could not send reset email." }
+                                    loading = false
+                                }
+                            }, enabled = !loading, modifier = Modifier.align(Alignment.End)) { Text("Forgot password?") }
+                            if (message.isNotBlank()) Text(message, color = if (message.contains("sent") || message.contains("verify")) Purple else Color(0xFFB3261E), fontSize = 13.sp)
+                            Button(onClick = {
+                                message = ""
+                                when {
+                                    signup && name.trim().length < 2 -> message = "Enter your full name."
+                                    !email.contains("@") || !email.contains(".") -> message = "Enter a valid email."
+                                    password.length < 6 -> message = "Password must be at least 6 characters."
+                                    else -> scope.launch {
+                                        loading = true
+                                        try {
+                                            if (signup) {
+                                                val created = AuthApi.signup(name, email, password, context)
+                                                if (created) {
+                                                    val access = SecureSession.load(context)?.optString("access_token").orEmpty()
+                                                    accountEmail = email.trim()
+                                                    role = AuthApi.role(access)
+                                                    signedIn = true
+                                                } else {
+                                                    signup = false
+                                                    message = "Account created. Verify your email, then sign in."
+                                                }
+                                            } else {
+                                                val access = AuthApi.login(email, password, context)
+                                                accountEmail = email.trim()
+                                                role = AuthApi.role(access)
+                                                signedIn = true
+                                            }
+                                        } catch (e: Exception) { message = e.message ?: "Something went wrong." }
+                                        loading = false
+                                    }
+                                }
+                            }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(50.dp),
+                                shape = RoundedCornerShape(14.dp)) {
+                                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                else Text(if (signup) "Create Student Account" else "Sign In")
+                            }
+                            TextButton(onClick = { signup = !signup; message = "" }, enabled = !loading,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(if (signup) "Already registered? Sign in" else "New student? Create account")
+                            }
+                        }
+                    }
+                    Text("Secure student access • Admin role assigned separately", color = Muted, fontSize = 11.sp)
                 }
             }
-        }
-
-        item {
-            Text(
-                "Your learning dashboard",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard("0", "Tests taken", Modifier.weight(1f))
-                StatCard("--", "Accuracy", Modifier.weight(1f))
-                StatCard("0", "Day streak", Modifier.weight(1f))
-            }
-        }
-
-        item {
-            Text(
-                "Explore categories",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CategoryRow(
-                    "Hematology",
-                    "Blood cells, coagulation and disorders",
-                    Icons.Default.Bloodtype
-                )
-                CategoryRow(
-                    "Clinical Pathology",
-                    "Urine, stool and body fluids",
-                    Icons.Default.Science
-                )
-                CategoryRow(
-                    "Microbiology",
-                    "Bacteriology, virology and mycology",
-                    Icons.Default.Biotech
-                )
-                CategoryRow(
-                    "Biochemistry",
-                    "Clinical chemistry and metabolism",
-                    Icons.Default.MonitorHeart
-                )
-            }
-        }
-
-        item {
-            Text("Coming up", color = Muted, fontSize = 12.sp)
-            Text(
-                "Sign in and connect to the live test catalogue in the next setup phase.",
-                color = Ink
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatCard(
-    value: String,
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier,
-        color = Color.White,
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 1.dp
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(
-                value,
-                color = Purple,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(label, color = Muted, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun CategoryRow(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector
-) {
-    Surface(
-        color = Color.White,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = Color(0xFFF0EDFF),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    icon,
-                    null,
-                    tint = Purple,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.SemiBold, color = Ink)
-                Text(subtitle, fontSize = 12.sp, color = Muted)
-            }
-
-            Icon(Icons.Default.ChevronRight, null, tint = Muted)
-        }
-    }
-}
-
-@Composable
-private fun SimplePage(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            title,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = Ink
-        )
-        Text(subtitle, color = Muted)
-
-        Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                "This module will be connected to the secure backend in the next phase.",
-                Modifier.padding(18.dp),
-                color = Ink
-            )
         }
     }
 }
