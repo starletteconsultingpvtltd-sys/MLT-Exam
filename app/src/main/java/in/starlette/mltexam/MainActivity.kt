@@ -192,6 +192,34 @@ private object AuthApi {
         return if (value == "admin") "admin" else "student"
     }
 
+    suspend fun profileName(token: String): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(base + "/auth/v1/user").header("apikey", apiKey)
+            .header("Authorization", "Bearer " + token).get().build()
+        val user = client.newCall(req).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Could not load profile (" + res.code + ").")
+            JSONObject(raw)
+        }
+        val metaName = user.optJSONObject("user_metadata")?.optString("full_name").orEmpty()
+        if (metaName.isNotBlank()) return@withContext metaName
+        val id = user.optString("id")
+        if (id.isBlank()) return@withContext ""
+        val profileReq = Request.Builder().url(base + "/rest/v1/profiles?select=full_name&id=eq.$id")
+            .header("apikey", apiKey).header("Authorization", "Bearer " + token).get().build()
+        client.newCall(profileReq).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) "" else org.json.JSONArray(raw).optJSONObject(0)?.optString("full_name").orEmpty()
+        }
+    }
+
+    suspend fun getSubjects(token: String): org.json.JSONArray =
+        getArray("/rest/v1/subjects?select=id,name,description,is_published&order=name.asc", token)
+
+    suspend fun addSubject(token: String, name: String, description: String, published: Boolean) {
+        post("/rest/v1/subjects", JSONObject().put("name", name.trim())
+            .put("description", description.trim()).put("is_published", published), token)
+    }
+
     suspend fun recover(email: String) {
         post("/auth/v1/recover", JSONObject().put("email", email.trim()))
     }
@@ -336,6 +364,112 @@ private fun FeatureTile(title: String, description: String, status: String, emoj
                     fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
             }
             Text("›", color = Purple, fontSize = 28.sp, lineHeight = 30.sp)
+        }
+    }
+}
+
+
+@Composable
+private fun SubjectManagementScreen(
+    subjects: org.json.JSONArray,
+    onBack: () -> Unit,
+    loading: Boolean,
+    message: String,
+    onAdd: (String, String, Boolean) -> Unit
+) {
+    var subjectName by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var published by remember { mutableStateOf(true) }
+    Scaffold(containerColor = Canvas) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            TextButton(onClick = onBack) { Text("← Back to dashboard") }
+            Text("Subject Management", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Create subjects students can browse and study.", color = Muted, fontSize = 13.sp)
+            Surface(color = Color.White, shape = RoundedCornerShape(22.dp), shadowElevation = 2.dp) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(subjectName, { subjectName = it }, label = { Text("Subject name") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(description, { description = it }, label = { Text("Short description (optional)") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = published, onCheckedChange = { published = it })
+                        Text("Visible to students", color = Ink)
+                    }
+                    if (message.isNotBlank()) Text(message, color = Purple, fontSize = 12.sp)
+                    Button(onClick = { if (subjectName.trim().isNotBlank()) onAdd(subjectName, description, published) },
+                        enabled = !loading && subjectName.trim().isNotBlank(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("Add Subject")
+                    }
+                }
+            }
+            Text("YOUR SUBJECTS  •  ${subjects.length()}", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (subjects.length() == 0) Text("No subjects yet. Add your first subject above.", color = Muted, fontSize = 13.sp)
+            for (i in 0 until subjects.length()) {
+                val item = subjects.optJSONObject(i) ?: continue
+                Surface(color = Color.White, shape = RoundedCornerShape(18.dp), shadowElevation = 1.dp) {
+                    Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = Color(0xFFF0ECFF), shape = RoundedCornerShape(14.dp)) {
+                            Text("🧬", modifier = Modifier.padding(12.dp), fontSize = 22.sp)
+                        }
+                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(item.optString("name"), color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(item.optString("description").ifBlank { "MLT study subject" }, color = Muted, fontSize = 11.sp)
+                        }
+                        Text(if (item.optBoolean("is_published")) "LIVE" else "HIDDEN",
+                            color = if (item.optBoolean("is_published")) Color(0xFF267343) else Muted,
+                            fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubjectStudyScreen(
+    subjects: org.json.JSONArray,
+    questions: org.json.JSONArray,
+    onBack: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    Scaffold(containerColor = Canvas) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            TextButton(onClick = onBack) { Text("← Back to dashboard") }
+            Text("Study by Subject", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Choose a subject and practice its published MCQs.", color = Muted, fontSize = 13.sp)
+            if (subjects.length() == 0) {
+                Surface(color = Color.White, shape = RoundedCornerShape(18.dp)) {
+                    Text("Subjects will appear here when the admin adds and publishes them.",
+                        color = Muted, modifier = Modifier.padding(18.dp), fontSize = 13.sp)
+                }
+            }
+            for (i in 0 until subjects.length()) {
+                val item = subjects.optJSONObject(i) ?: continue
+                if (!item.optBoolean("is_published")) continue
+                val subjectName = item.optString("name")
+                var count = 0
+                for (q in 0 until questions.length()) {
+                    if (questions.optJSONObject(q)?.optString("subject").equals(subjectName, ignoreCase = true)) count++
+                }
+                Surface(modifier = Modifier.fillMaxWidth().clickable { onSelect(subjectName) },
+                    color = Color.White, shape = RoundedCornerShape(21.dp), shadowElevation = 2.dp) {
+                    Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = Color(0xFFF0ECFF), shape = RoundedCornerShape(16.dp)) {
+                            Text("🔬", modifier = Modifier.padding(13.dp), fontSize = 24.sp)
+                        }
+                        Column(Modifier.weight(1f).padding(start = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(subjectName, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(item.optString("description").ifBlank { "Explore topics and practice questions" },
+                                color = Muted, fontSize = 11.sp)
+                            Text("$count published MCQs", color = Purple, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text("›", color = Purple, fontSize = 27.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -1025,6 +1159,10 @@ fun MltExamApp(context: Context) {
     var accountEmail by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var showQuestionBank by remember { mutableStateOf(false) }
+    var showSubjectManager by remember { mutableStateOf(false) }
+    var showSubjectStudy by remember { mutableStateOf(false) }
+    var subjects by remember { mutableStateOf(org.json.JSONArray()) }
+    var accountName by remember { mutableStateOf("") }
     var showPractice by remember { mutableStateOf(false) }
     var showExamManager by remember { mutableStateOf(false) }
     var showMockTests by remember { mutableStateOf(false) }
@@ -1047,18 +1185,22 @@ fun MltExamApp(context: Context) {
         if (session != null) {
             accountEmail = session.second
             role = try { AuthApi.role(session.first) } catch (_: Exception) { "student" }
+            accountName = try { AuthApi.profileName(session.first) } catch (_: Exception) { "" }
             if (role == "student") activeExam = SecureSession.loadActive(context)
             signedIn = true
         }
         loading = false
     }
 
-    val hasOpenScreen = showQuestionBank || showPractice || showExamManager || showMockTests ||
-        showMyResults || showAdminResults || showBulkImport || showPerformance ||
+    val hasOpenScreen = showQuestionBank || showSubjectManager || showSubjectStudy ||
+        showPractice || showExamManager || showMockTests || showMyResults ||
+        showAdminResults || showBulkImport || showPerformance ||
         reviewData != null || activeExam != null
     BackHandler(enabled = signedIn && hasOpenScreen) {
         when {
             showPractice -> showPractice = false
+            showSubjectManager -> showSubjectManager = false
+            showSubjectStudy -> showSubjectStudy = false
             reviewData != null -> reviewData = null
             showBulkImport -> showBulkImport = false
             showPerformance -> showPerformance = false
@@ -1153,6 +1295,32 @@ fun MltExamApp(context: Context) {
             MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->
                 scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId); SecureSession.saveActive(context, activeExam!!) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }
             })
+        } else if (signedIn && role == "admin" && showSubjectManager) {
+            SubjectManagementScreen(subjects = subjects, onBack = { showSubjectManager = false },
+                loading = loading, message = message, onAdd = { subjectName, description, published ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.addSubject(token, subjectName, description, published)
+                            subjects = AuthApi.getSubjects(token)
+                            message = "Subject added successfully."
+                        } catch (e: Exception) { message = e.message ?: "Could not add subject." }
+                        loading = false
+                    }
+                })
+        } else if (signedIn && role == "student" && showSubjectStudy) {
+            SubjectStudyScreen(subjects = subjects, questions = practiceQuestions,
+                onBack = { showSubjectStudy = false }, onSelect = { subjectName ->
+                    val filtered = org.json.JSONArray()
+                    for (i in 0 until practiceQuestions.length()) {
+                        val q = practiceQuestions.optJSONObject(i) ?: continue
+                        if (q.optString("subject").equals(subjectName, ignoreCase = true)) filtered.put(q)
+                    }
+                    practiceQuestions = filtered
+                    showSubjectStudy = false
+                    showPractice = true
+                })
         } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
                 onBack = { showQuestionBank = false },
@@ -1219,8 +1387,10 @@ fun MltExamApp(context: Context) {
                                         color = Color.White, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                                 }
-                                Text(if (role == "admin") "Everything in control." else "Learn today. Lead tomorrow. ✨",
+                                Text("Hello, " + accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } } + " 👋",
                                     color = Color.White, fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(if (role == "admin") "Everything in control." else "Learn today. Lead tomorrow. ✨",
+                                    color = Color.White.copy(alpha = 0.96f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(if (role == "admin") "Manage question banks, publish exams and track student progress."
                                     else "Practice smarter, take mock tests and track your progress in one place.",
                                     color = Color(0xFFF0EAFF), fontSize = 13.sp, lineHeight = 19.sp)
@@ -1251,6 +1421,17 @@ fun MltExamApp(context: Context) {
                     if (role == "admin") {
                         Text("ADMINISTRATION", color = Muted, fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                        FeatureTile("Manage Subjects", "Add subjects and organize the study library", "OPEN", "🔬", onClick = {
+                            scope.launch {
+                                loading = true; message = ""
+                                try {
+                                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                                    subjects = AuthApi.getSubjects(token)
+                                    showSubjectManager = true
+                                } catch (e: Exception) { message = e.message ?: "Could not load subjects." }
+                                loading = false
+                            }
+                        })
                         FeatureTile("Question Bank", "Add and organize MLT questions", "OPEN", "📚", onClick = { showQuestionBank = true; message = ""; questionSaved = false })
                         FeatureTile("Exam Manager", "Create tests and configure exam settings", "OPEN", "📝", onClick = { showExamManager = true; message = "" })
                         FeatureTile("Bulk Question Import", "Import MCQs from CSV / Excel-exported CSV", "OPEN", "📥", onClick = { showBulkImport = true; message = "" })
@@ -1275,6 +1456,18 @@ fun MltExamApp(context: Context) {
                                 fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                             Text("Build your skills", color = Purple, fontSize = 11.sp)
                         }
+                        FeatureTile("Study by Subject", "Choose Hematology, Biochemistry, Microbiology and more", "OPEN", "🧬", onClick = {
+                            scope.launch {
+                                loading = true; message = ""
+                                try {
+                                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                                    subjects = AuthApi.getSubjects(token)
+                                    practiceQuestions = AuthApi.getQuestions(token)
+                                    showSubjectStudy = true
+                                } catch (e: Exception) { message = e.message ?: "Could not load study subjects." }
+                                loading = false
+                            }
+                        })
                         FeatureTile("Practice MCQs", "Topic-wise questions for daily practice", "OPEN", "🎯", onClick = {
                             scope.launch {
                                 loading = true
@@ -1348,6 +1541,11 @@ fun MltExamApp(context: Context) {
                     Text("YOUR CAREER. YOUR NEXT LEVEL.", color = Muted, fontWeight = FontWeight.Bold,
                         fontSize = 9.sp, letterSpacing = 1.5.sp)
                     Spacer(Modifier.height(6.dp))
+                    Surface(color = Color.White.copy(alpha = 0.84f), shape = RoundedCornerShape(18.dp)) {
+                        Text("Hello, " + if (signup) name.trim().ifBlank { "future Lab Professional" } else "future Lab Professional",
+                            color = Purple, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
                     Text(if (signup) "Create your account" else "Welcome back", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
                     Text(if (signup) "Start your exam preparation." else "Sign in and continue your preparation.", color = Muted, fontSize = 13.sp)
                     Surface(color = Color.White, shape = RoundedCornerShape(26.dp), shadowElevation = 5.dp) {
@@ -1384,6 +1582,7 @@ fun MltExamApp(context: Context) {
                                                     val access = SecureSession.load(context)?.optString("access_token").orEmpty()
                                                     accountEmail = email.trim()
                                                     role = AuthApi.role(access)
+                                                    accountName = name.trim()
                                                     signedIn = true
                                                 } else {
                                                     signup = false
@@ -1393,6 +1592,7 @@ fun MltExamApp(context: Context) {
                                                 val access = AuthApi.login(email, password, context)
                                                 accountEmail = email.trim()
                                                 role = AuthApi.role(access)
+                                                accountName = try { AuthApi.profileName(access) } catch (_: Exception) { "" }
                                                 signedIn = true
                                             }
                                         } catch (e: Exception) { message = e.message ?: "Something went wrong." }
