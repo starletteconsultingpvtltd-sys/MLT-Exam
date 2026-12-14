@@ -390,14 +390,16 @@ private fun parseQuestionPdfText(input: String): String {
     val header = listOf("subject", "topic", "question", "option_a", "option_b", "option_c", "option_d", "correct_option", "explanation", "difficulty")
     val records = mutableListOf<List<String>>()
     val current = linkedMapOf<String, String>()
+    var activeKey: String? = null
     val aliases = mapOf(
         "subject" to "subject", "topic" to "topic", "question" to "question",
         "a" to "option_a", "option a" to "option_a", "option_a" to "option_a",
-        "b" to "option_b", "option b" to "option_b", "option_b" to "option_b",
-        "c" to "option_c", "option c" to "option_c", "option_c" to "option_c",
-        "d" to "option_d", "option d" to "option_d", "option_d" to "option_d",
+        "option a" to "option_a", "option b" to "option_b", "option c" to "option_c", "option d" to "option_d",
+        "b" to "option_b", "option_b" to "option_b",
+        "c" to "option_c", "option_c" to "option_c",
+        "d" to "option_d", "option_d" to "option_d",
         "correct" to "correct_option", "answer" to "correct_option",
-        "explanation" to "explanation", "difficulty" to "difficulty"
+        "correct option" to "correct_option", "explanation" to "explanation", "difficulty" to "difficulty"
     )
     fun saveRecord() {
         if (current["question"].orEmpty().isNotBlank()) {
@@ -406,17 +408,20 @@ private fun parseQuestionPdfText(input: String): String {
             })
         }
         current.clear()
+        activeKey = null
     }
     input.lineSequence().forEach { raw ->
         val line = raw.trim()
+        if (line.isBlank()) return@forEach
         val match = Regex("(?i)^([a-z_ ]+)\\s*[:.)-]\\s*(.*)$").matchEntire(line)
-        if (match != null) {
-            val label = match.groupValues[1].trim().lowercase()
-            val key = aliases[label]
-            if (key != null) {
-                if (key == "subject" && current["question"].orEmpty().isNotBlank()) saveRecord()
-                current[key] = match.groupValues[2].trim()
-            }
+        val key = match?.let { aliases[it.groupValues[1].trim().lowercase()] }
+        if (key != null) {
+            if (key == "subject" && current["question"].orEmpty().isNotBlank()) saveRecord()
+            current[key] = match!!.groupValues[2].trim()
+            activeKey = key
+        } else if (activeKey != null) {
+            val previous = current[activeKey].orEmpty()
+            current[activeKey!!] = listOf(previous, line).filter { it.isNotBlank() }.joinToString(" ")
         }
     }
     saveRecord()
