@@ -1164,6 +1164,25 @@ fun MltExamApp(context: Context) {
                         }
                     }
 
+                    if (message.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Color(0xFFFFE8E6),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(message, color = Color(0xFF9B1C1C), fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f))
+                                TextButton(onClick = { message = "" }) {
+                                    Text("DISMISS", color = Color(0xFF9B1C1C), fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+
                     if (role == "admin") {
                         Text("ADMINISTRATION", color = Muted, fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
