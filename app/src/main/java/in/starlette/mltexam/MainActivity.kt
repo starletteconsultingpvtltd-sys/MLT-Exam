@@ -213,8 +213,8 @@ private object AuthApi {
             JSONObject().put("p_question_id", questionId).put("p_selected_option", selectedOption), token)
 
     suspend fun importQuestions(token: String, rows: org.json.JSONArray): Int {
-        val inserted = insertRows("/rest/v1/questions", rows, token)
-        return inserted.length()
+        insertRows("/rest/v1/questions", rows, token, returnRepresentation = false)
+        return rows.length()
     }
 
     suspend fun addQuestion(token: String, subject: String, topic: String, question: String,
@@ -242,11 +242,11 @@ private object AuthApi {
         }
     }
 
-    private suspend fun insertRows(path: String, payload: org.json.JSONArray, token: String): org.json.JSONArray =
+    private suspend fun insertRows(path: String, payload: org.json.JSONArray, token: String, returnRepresentation: Boolean = true): org.json.JSONArray =
         withContext(Dispatchers.IO) {
             val request = Request.Builder().url(base + path).header("apikey", apiKey)
                 .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
-                .header("Prefer", "return=representation")
+                 .header("Prefer", if (returnRepresentation) "return=representation" else "return=minimal")
                 .post(payload.toString().toRequestBody(jsonType)).build()
             client.newCall(request).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
