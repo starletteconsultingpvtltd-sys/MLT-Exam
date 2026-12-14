@@ -1256,6 +1256,8 @@ fun MltExamApp(context: Context) {
                             }
                             TextButton(onClick = {
                                 SecureSession.clear(context)
+                                SecureSession.clearActive(context)
+                                activeExam = null
                                 signedIn = false
                                 password = ""
                                 message = "Signed out."
