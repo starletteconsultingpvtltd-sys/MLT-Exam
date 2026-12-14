@@ -501,6 +501,16 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
                     Text("Use A/B/C/D (or 0/1/2/3) for correct_option. First row must be the header. Quote cells containing commas.", color = Muted, fontSize = 11.sp)
                 }
             }
+            Surface(color = Color(0xFFF5F0FF), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("PDF QUESTION FORMAT — EXAMPLE", color = Purple, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text(
+                        "Subject: Hematology\nTopic: CBC\nQuestion: Which cell carries oxygen?\nA: RBC\nB: WBC\nC: Platelets\nD: Plasma\nCorrect: A\nExplanation: RBC contains hemoglobin.\nDifficulty: Easy",
+                        color = Ink, fontSize = 12.sp
+                    )
+                    Text("Keep each label on its own line. Start every new question with Subject:. PDF must contain selectable text; scanned photos are not supported.", color = Muted, fontSize = 11.sp)
+                }
+            }
             OutlinedButton(
                 onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/vnd.ms-excel", "application/csv", "text/csv", "application/octet-stream")) },
                 enabled = !loading,
