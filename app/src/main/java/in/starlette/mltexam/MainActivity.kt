@@ -181,6 +181,11 @@ private object AuthApi {
         }
     }
 
+    suspend fun importQuestions(token: String, rows: org.json.JSONArray): Int {
+        val inserted = insertRows("/rest/v1/questions", rows, token)
+        return inserted.length()
+    }
+
     suspend fun addQuestion(token: String, subject: String, topic: String, question: String,
         options: List<String>, correct: Int, explanation: String, difficulty: String, published: Boolean) {
         val payload = JSONObject()
@@ -371,6 +376,138 @@ private fun QuestionBankScreen(
     }
 }
 
+
+private fun parseQuestionCsv(input: String): List<List<String>> {
+    val rows = mutableListOf<List<String>>()
+    val row = mutableListOf<String>()
+    val cell = StringBuilder()
+    var quoted = false
+    var i = 0
+    while (i < input.length) {
+        val ch = input[i]
+        when {
+            ch == '"' && quoted && i + 1 < input.length && input[i + 1] == '"' -> { cell.append('"'); i++ }
+            ch == '"' -> quoted = !quoted
+            ch == ',' && !quoted -> { row.add(cell.toString().trim()); cell.setLength(0) }
+            (ch == '\n' || ch == '\r') && !quoted -> {
+                row.add(cell.toString().trim()); cell.setLength(0)
+                if (row.any { it.isNotBlank() }) rows.add(row.toList())
+                row.clear()
+                if (ch == '\r' && i + 1 < input.length && input[i + 1] == '\n') i++
+            }
+            else -> cell.append(ch)
+        }
+        i++
+    }
+    row.add(cell.toString().trim())
+    if (row.any { it.isNotBlank() }) rows.add(row.toList())
+    return rows
+}
+
+@Composable
+private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: String,
+    onImport: (org.json.JSONArray, Boolean) -> Unit) {
+    var csv by remember { mutableStateOf("") }
+    var publish by remember { mutableStateOf(false) }
+    val parsed = remember(csv) { parseQuestionCsv(csv) }
+    val dataRows = parsed.drop(1).filter { it.size >= 8 && it[0].isNotBlank() && it[2].isNotBlank() }
+    Scaffold(containerColor = Canvas) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(onClick = onBack) { Text("← Back to dashboard") }
+            Text("Bulk Question Import", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("Paste CSV rows to add many MCQs at once. Excel files can be saved as CSV first.", color = Muted, fontSize = 13.sp)
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("CSV COLUMN ORDER", color = Purple, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text("subject, topic, question, option_a, option_b, option_c, option_d, correct_option, explanation, difficulty",
+                        color = Ink, fontSize = 12.sp)
+                    Text("Use A/B/C/D (or 0/1/2/3) for correct_option. First row must be the header. Quote cells containing commas.", color = Muted, fontSize = 11.sp)
+                }
+            }
+            OutlinedTextField(csv, { csv = it }, label = { Text("Paste CSV content here") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 190.dp), minLines = 8)
+            Text("Valid question rows detected: ${dataRows.size}", color = Purple, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(publish, { publish = it })
+                Text("Publish imported questions immediately", color = Ink, fontSize = 13.sp)
+            }
+            if (message.isNotBlank()) Text(message, color = if (message.contains("success", true)) Color(0xFF267343) else Color(0xFFB3261E), fontSize = 12.sp)
+            Button(onClick = {
+                val payload = org.json.JSONArray()
+                dataRows.forEach { cells ->
+                    val answer = cells[7].trim().uppercase()
+                    val correct = when (answer) { "A" -> 0; "B" -> 1; "C" -> 2; "D" -> 3; else -> answer.toIntOrNull() ?: -1 }
+                    if (correct in 0..3 && (4..6).all { cells[it].isNotBlank() }) {
+                        payload.put(JSONObject().put("subject", cells[0]).put("topic", cells[1])
+                            .put("question_text", cells[2]).put("options", org.json.JSONArray(listOf(cells[3],cells[4],cells[5],cells[6])))
+                            .put("correct_option", correct).put("explanation", cells.getOrElse(8) { "" })
+                            .put("difficulty", cells.getOrElse(9) { "Medium" }.ifBlank { "Medium" })
+                            .put("is_published", publish))
+                    }
+                }
+                onImport(payload, publish)
+            }, enabled = !loading && dataRows.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text(if (loading) "Importing..." else "Import Questions")
+            }
+            Text("Rows with missing options or invalid correct answers are skipped.", color = Muted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun PerformanceScreen(results: org.json.JSONArray, onBack: () -> Unit) {
+    val submitted = (0 until results.length()).mapNotNull { results.optJSONObject(it) }
+        .filter { it.optString("status") == "submitted" }
+    val attempts = submitted.size
+    val correct = submitted.sumOf { it.optInt("correct_count") }
+    val wrong = submitted.sumOf { it.optInt("wrong_count") }
+    val total = correct + wrong
+    val accuracy = if (total > 0) correct * 100 / total else 0
+    val students = submitted.map { it.optString("student_email") }.filter { it.isNotBlank() }.distinct().size
+    val subjectStats = submitted.groupBy { it.optString("subject").ifBlank { "Unspecified" } }
+    val studentStats = submitted.groupBy { it.optString("student_email").ifBlank { "Unknown student" } }
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text("← Back to dashboard") }
+        Text("Performance Analysis", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Based on submitted mock-test attempts.", color = Muted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            listOf("Attempts" to attempts.toString(), "Students" to students.toString()).forEach { (label, value) ->
+                Surface(Modifier.weight(1f), color = Color.White, shape = RoundedCornerShape(15.dp)) {
+                    Column(Modifier.padding(14.dp)) { Text(value, color = Purple, fontSize = 23.sp, fontWeight = FontWeight.Bold); Text(label, color = Muted, fontSize = 11.sp) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            listOf("Correct" to correct.toString(), "Wrong" to wrong.toString(), "Accuracy" to "$accuracy%").forEach { (label, value) ->
+                Surface(Modifier.weight(1f), color = Color.White, shape = RoundedCornerShape(15.dp)) {
+                    Column(Modifier.padding(12.dp)) { Text(value, color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold); Text(label, color = Muted, fontSize = 10.sp) }
+                }
+            }
+        }
+        Text("SUBJECT-WISE PERFORMANCE", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        if (subjectStats.isEmpty()) Text("No submitted attempts available yet.", color = Muted)
+        subjectStats.toSortedMap().forEach { (subject, items) ->
+            val c = items.sumOf { it.optInt("correct_count") }
+            val w = items.sumOf { it.optInt("wrong_count") }
+            val pct = if (c + w > 0) c * 100 / (c + w) else 0
+            Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(subject, color = Ink, fontWeight = FontWeight.Bold)
+                    Text("${items.size} attempts • ${c} correct • ${w} wrong • ${pct}% accuracy", color = Muted, fontSize = 12.sp)
+                    LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth(), color = Purple)
+                }
+            }
+        }
+        Text("STUDENT ACTIVITY", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        studentStats.toList().sortedByDescending { it.second.size }.forEach { (email, items) ->
+            val c = items.sumOf { it.optInt("correct_count") }; val w = items.sumOf { it.optInt("wrong_count") }
+            val pct = if (c + w > 0) c * 100 / (c + w) else 0
+            Text("$email • ${items.size} tests • $pct% accuracy", color = Ink, fontSize = 12.sp)
+        }
+    }
+}
 
 @Composable
 private fun PracticeScreen(
@@ -721,6 +858,8 @@ fun MltExamApp(context: Context) {
     var showMockTests by remember { mutableStateOf(false) }
     var showMyResults by remember { mutableStateOf(false) }
     var showAdminResults by remember { mutableStateOf(false) }
+    var showBulkImport by remember { mutableStateOf(false) }
+    var showPerformance by remember { mutableStateOf(false) }
     var myResults by remember { mutableStateOf(org.json.JSONArray()) }
     var adminResults by remember { mutableStateOf(org.json.JSONArray()) }
     var reviewData by remember { mutableStateOf<JSONObject?>(null) }
@@ -749,6 +888,22 @@ fun MltExamApp(context: Context) {
             PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
         } else if (signedIn && reviewData != null) {
             AttemptReviewScreen(data = reviewData!!, onBack = { reviewData = null }, loading = loading)
+        } else if (signedIn && role == "admin" && showBulkImport) {
+            BulkImportScreen(onBack = { showBulkImport = false }, loading = loading, message = message,
+                onImport = { rows, _ ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            val count = AuthApi.importQuestions(token, rows)
+                            message = "Import success: $count questions added."
+                            showBulkImport = false
+                        } catch (e: Exception) { message = e.message ?: "Import failed." }
+                        loading = false
+                    }
+                })
+        } else if (signedIn && role == "admin" && showPerformance) {
+            PerformanceScreen(results = adminResults, onBack = { showPerformance = false })
         } else if (signedIn && role == "admin" && showAdminResults) {
             AdminResultsScreen(results = adminResults, onBack = { showAdminResults = false }, loading = loading, message = message,
                 onReview = { attemptId -> scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); reviewData = AuthApi.reviewAttempt(token, attemptId) } catch(e: Exception) { message = e.message ?: "Could not load answer review." }; loading = false } })
@@ -841,6 +996,7 @@ fun MltExamApp(context: Context) {
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                         FeatureTile("Question Bank", "Add and organize MLT questions", "OPEN", "📚", onClick = { showQuestionBank = true; message = ""; questionSaved = false })
                         FeatureTile("Exam Manager", "Create tests and configure exam settings", "OPEN", "📝", onClick = { showExamManager = true; message = "" })
+                        FeatureTile("Bulk Question Import", "Import MCQs from CSV / Excel-exported CSV", "OPEN", "📥", onClick = { showBulkImport = true; message = "" })
                         FeatureTile("Student Results", "Review attempts and performance", "OPEN", "📊", onClick = {
                             scope.launch {
                                 loading = true; message = ""
@@ -851,6 +1007,9 @@ fun MltExamApp(context: Context) {
                                 } catch (e: Exception) { message = e.message ?: "Could not load student results." }
                                 loading = false
                             }
+                        })
+                        FeatureTile("Performance Analysis", "Overall accuracy and student performance", "OPEN", "📈", onClick = {
+                            scope.launch { loading = true; message = ""; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); adminResults = AuthApi.adminResults(token); showPerformance = true } catch(e: Exception) { message = e.message ?: "Could not load analytics." }; loading = false }
                         })
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
