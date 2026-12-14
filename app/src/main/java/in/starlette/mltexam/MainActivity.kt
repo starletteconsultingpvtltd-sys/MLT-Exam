@@ -1062,9 +1062,15 @@ fun MltExamApp(context: Context) {
             })
         } else if (signedIn && role == "admin" && showExamManager) {
             ExamManagerScreen(token = SecureSession.load(context)?.optString("access_token").orEmpty(), onBack = { showExamManager = false }, loading = loading, message = message, onSave = { title, subject, duration, marks, negative, ids, published ->
-                loading = true
-                try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); AuthApi.createExam(token,title,subject,duration,marks,negative,ids,published); message = "Exam saved successfully." } catch(e: Exception) { message = e.message ?: "Could not save exam." }
-                loading = false
+                scope.launch {
+                    loading = true
+                    try {
+                        val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                        AuthApi.createExam(token, title, subject, duration, marks, negative, ids, published)
+                        message = "Exam saved successfully."
+                    } catch (e: Exception) { message = e.message ?: "Could not save exam." }
+                    loading = false
+                }
             })
         } else if (signedIn && role == "student" && showMockTests) {
             MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->
