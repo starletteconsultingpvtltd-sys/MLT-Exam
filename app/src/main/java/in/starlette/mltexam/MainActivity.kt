@@ -633,7 +633,27 @@ fun MltExamApp(context: Context) {
             }
         } else if (signedIn && role == "student" && showPractice) {
             PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
-        } else if (signedIn && activeExam != null) {\n            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, onSubmit = { answerData ->\n                scope.launch { loading = true; try {\n                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()\n                    val result = AuthApi.submitExam(token, activeExam!!.optString("attempt_id"), answerData)\n                    message = "Test submitted! Score: " + result.optString("score") + " • Correct: " + result.optString("correct") + " • Wrong: " + result.optString("wrong")\n                    activeExam = null\n                } catch (e: Exception) { message = e.message ?: "Could not submit test." }\n                loading = false }\n            })\n        } else if (signedIn && role == "admin" && showExamManager) {\n            ExamManagerScreen(token = SecureSession.load(context)?.optString("access_token").orEmpty(), onBack = { showExamManager = false }, loading = loading, message = message, onSave = { title, subject, duration, marks, negative, ids, published ->\n                loading = true\n                try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); AuthApi.createExam(token,title,subject,duration,marks,negative,ids,published); message = "Exam saved successfully." } catch(e: Exception) { message = e.message ?: "Could not save exam." }\n                loading = false\n            })\n        } else if (signedIn && role == "student" && showMockTests) {\n            MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->\n                scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }\n            })\n        } else if (signedIn && role == "admin" && showQuestionBank) {
+        } else if (signedIn && activeExam != null) {
+            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, onSubmit = { answerData ->
+                scope.launch { loading = true; try {
+                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                    val result = AuthApi.submitExam(token, activeExam!!.optString("attempt_id"), answerData)
+                    message = "Test submitted! Score: " + result.optString("score") + " • Correct: " + result.optString("correct") + " • Wrong: " + result.optString("wrong")
+                    activeExam = null
+                } catch (e: Exception) { message = e.message ?: "Could not submit test." }
+                loading = false }
+            })
+        } else if (signedIn && role == "admin" && showExamManager) {
+            ExamManagerScreen(token = SecureSession.load(context)?.optString("access_token").orEmpty(), onBack = { showExamManager = false }, loading = loading, message = message, onSave = { title, subject, duration, marks, negative, ids, published ->
+                loading = true
+                try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); AuthApi.createExam(token,title,subject,duration,marks,negative,ids,published); message = "Exam saved successfully." } catch(e: Exception) { message = e.message ?: "Could not save exam." }
+                loading = false
+            })
+        } else if (signedIn && role == "student" && showMockTests) {
+            MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->
+                scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }
+            })
+        } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
                 onBack = { showQuestionBank = false },
                 onSave = { subject, topic, question, options, correct, explanation, difficulty, published ->
@@ -719,7 +739,9 @@ fun MltExamApp(context: Context) {
                         })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)) {
-                                FeatureTile("Mock Tests", "Full-length exam practice", "OPEN", "⏱️", onClick = {\n                                    scope.launch { loading = true; message = ""; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); mockExams = AuthApi.publishedExams(token); showMockTests = true } catch(e: Exception) { message = e.message ?: "Could not load mock tests." }; loading = false }\n                                })
+                                FeatureTile("Mock Tests", "Full-length exam practice", "OPEN", "⏱️", onClick = {
+                                    scope.launch { loading = true; message = ""; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); mockExams = AuthApi.publishedExams(token); showMockTests = true } catch(e: Exception) { message = e.message ?: "Could not load mock tests." }; loading = false }
+                                })
                             }
                             Box(Modifier.weight(1f)) {
                                 FeatureTile("My Results", "Scores and answer review", "COMING SOON", "📈")
