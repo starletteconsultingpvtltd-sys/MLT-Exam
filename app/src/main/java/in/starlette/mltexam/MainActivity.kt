@@ -110,7 +110,7 @@ private object AuthApi {
                     } catch (_: Exception) { "" }
                     throw IllegalStateException(detail.ifBlank { "Request failed (" + res.code + ")." })
                 }
-                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+                if (raw.isBlank()) JSONObject() else if (raw.trim().startsWith("{")) JSONObject(raw) else JSONObject().put("_raw", raw.trim().removeSurrounding("\""))
             }
         }
 
@@ -155,7 +155,7 @@ private object AuthApi {
 
     suspend fun role(token: String): String {
         val result = post("/rest/v1/rpc/current_user_role", JSONObject(), token)
-        val value = result.toString().trim('"')
+        val value = result.optString("_raw").ifBlank { result.toString().trim('"') }
         return if (value == "admin") "admin" else "student"
     }
 
