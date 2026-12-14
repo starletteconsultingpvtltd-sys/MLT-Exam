@@ -8,6 +8,7 @@ import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -162,12 +163,26 @@ private object AuthApi {
     suspend fun recover(email: String) {
         post("/auth/v1/recover", JSONObject().put("email", email.trim()))
     }
+
+    suspend fun addQuestion(token: String, subject: String, topic: String, question: String,
+        options: List<String>, correct: Int, explanation: String, difficulty: String, published: Boolean) {
+        val payload = JSONObject()
+            .put("subject", subject.trim())
+            .put("topic", topic.trim())
+            .put("question_text", question.trim())
+            .put("options", org.json.JSONArray(options))
+            .put("correct_option", correct)
+            .put("explanation", explanation.trim())
+            .put("difficulty", difficulty)
+            .put("is_published", published)
+        post("/rest/v1/questions", payload, token)
+    }
 }
 
 @Composable
-private fun FeatureTile(title: String, description: String, status: String, emoji: String) {
+private fun FeatureTile(title: String, description: String, status: String, emoji: String, onClick: () -> Unit = {}) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         color = Color.White,
         shape = RoundedCornerShape(18.dp),
         shadowElevation = 1.dp
@@ -188,6 +203,89 @@ private fun FeatureTile(title: String, description: String, status: String, emoj
 }
 
 @Composable
+private fun QuestionBankScreen(
+    onBack: () -> Unit,
+    onSave: (String, String, String, List<String>, Int, String, String, Boolean) -> Unit,
+    loading: Boolean,
+    message: String,
+    saved: Boolean,
+    onClearMessage: () -> Unit
+) {
+    var subject by remember { mutableStateOf("") }
+    var topic by remember { mutableStateOf("") }
+    var question by remember { mutableStateOf("") }
+    var a by remember { mutableStateOf("") }
+    var b by remember { mutableStateOf("") }
+    var c by remember { mutableStateOf("") }
+    var d by remember { mutableStateOf("") }
+    var explanation by remember { mutableStateOf("") }
+    var correct by remember { mutableIntStateOf(0) }
+    var difficulty by remember { mutableStateOf("Medium") }
+    var published by remember { mutableStateOf(false) }
+
+    Scaffold(containerColor = Canvas) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("←  Back to dashboard") }
+            Text("Question Bank", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text("Create a multiple-choice question for MLT students.", color = Muted, fontSize = 13.sp)
+            Surface(color = Color.White, shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    OutlinedTextField(subject, { subject = it }, label = { Text("Subject (e.g. Hematology)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(topic, { topic = it }, label = { Text("Topic") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(question, { question = it }, label = { Text("Question") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    Text("Answer options", color = Purple, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(a, { a = it }, label = { Text("Option A") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(b, { b = it }, label = { Text("Option B") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(c, { c = it }, label = { Text("Option C") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(d, { d = it }, label = { Text("Option D") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Text("Correct answer", color = Purple, fontWeight = FontWeight.Bold)
+                    listOf("A", "B", "C", "D").forEachIndexed { index, label ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = correct == index, onClick = { correct = index })
+                            Text("Option $label")
+                        }
+                    }
+                    OutlinedTextField(explanation, { explanation = it }, label = { Text("Explanation (optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    Text("Difficulty", color = Purple, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Easy", "Medium", "Hard").forEach { level ->
+                            FilterChip(selected = difficulty == level, onClick = { difficulty = level }, label = { Text(level) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = published, onCheckedChange = { published = it })
+                        Column {
+                            Text("Publish for students", color = Ink, fontWeight = FontWeight.Medium)
+                            Text("If off, only admins can see this question.", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                    if (message.isNotBlank()) Text(message, color = if (saved) Color(0xFF267343) else Color(0xFFB3261E), fontSize = 13.sp)
+                    Button(
+                        onClick = {
+                            onClearMessage()
+                            if (subject.isBlank() || question.isBlank() || listOf(a,b,c,d).any { it.isBlank() }) return@Button
+                            onSave(subject, topic, question, listOf(a,b,c,d), correct, explanation, difficulty, published)
+                        },
+                        enabled = !loading,
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("Save Question")
+                    }
+                    if (subject.isBlank() || question.isBlank() || listOf(a,b,c,d).any { it.isBlank() }) {
+                        Text("Fill subject, question and all four options before saving.", color = Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun MltExamApp(context: Context) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -198,6 +296,8 @@ fun MltExamApp(context: Context) {
     var role by remember { mutableStateOf("student") }
     var accountEmail by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
+    var showQuestionBank by remember { mutableStateOf(false) }
+    var questionSaved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -215,6 +315,29 @@ fun MltExamApp(context: Context) {
             Box(Modifier.fillMaxSize().background(Canvas), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Purple)
             }
+        } else if (signedIn && role == "admin" && showQuestionBank) {
+            QuestionBankScreen(
+                onBack = { showQuestionBank = false },
+                onSave = { subject, topic, question, options, correct, explanation, difficulty, published ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            check(token.isNotBlank()) { "Session expired. Please sign in again." }
+                            AuthApi.addQuestion(token, subject, topic, question, options, correct, explanation, difficulty, published)
+                            questionSaved = true
+                            message = "Question saved successfully."
+                        } catch (e: Exception) {
+                            message = e.message ?: "Could not save question."
+                        }
+                        loading = false
+                    }
+                },
+                loading = loading,
+                message = message,
+                saved = questionSaved,
+                onClearMessage = { message = ""; questionSaved = false }
+            )
         } else if (signedIn) {
             Scaffold(containerColor = Canvas) { padding ->
                 Column(
@@ -255,7 +378,7 @@ fun MltExamApp(context: Context) {
                     if (role == "admin") {
                         Text("ADMINISTRATION", color = Muted, fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
-                        FeatureTile("Question Bank", "Add and organize MLT questions", "COMING SOON", "📚")
+                        FeatureTile("Question Bank", "Add and organize MLT questions", "OPEN", "📚", onClick = { showQuestionBank = true; message = ""; questionSaved = false })
                         FeatureTile("Exam Manager", "Create tests and configure exam settings", "COMING SOON", "📝")
                         FeatureTile("Student Results", "Review attempts and performance", "COMING SOON", "📊")
                     } else {
