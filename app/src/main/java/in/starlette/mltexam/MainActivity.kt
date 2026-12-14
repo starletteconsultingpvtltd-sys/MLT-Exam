@@ -469,6 +469,7 @@ private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend
     var pool by remember { mutableStateOf(org.json.JSONArray()) }
     val selected = remember { mutableStateListOf<String>() }
     var loadError by remember { mutableStateOf("") }
+    val screenScope = rememberCoroutineScope()
     LaunchedEffect(token) {
         try { pool = AuthApi.adminQuestions(token) } catch (e: Exception) { loadError = e.message ?: "Could not load questions." }
     }
@@ -511,7 +512,7 @@ private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend
             if (title.isBlank()) loadError = "Enter exam title."
             else if (d == null || d !in 1..300 || m == null || m <= 0 || n == null || n < 0) loadError = "Check duration and marks values."
             else if (selected.isEmpty()) loadError = "Select at least one question."
-            else { loadError = ""; kotlinx.coroutines.GlobalScope.launch { onSave(title, subject, d, m, n, selected.toList(), published) } }
+            else { loadError = ""; screenScope.launch { onSave(title, subject, d, m, n, selected.toList(), published) } }
         }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(50.dp)) {
             Text(if (loading) "Saving..." else "Save Exam")
         }
@@ -607,6 +608,10 @@ fun MltExamApp(context: Context) {
     var message by remember { mutableStateOf("") }
     var showQuestionBank by remember { mutableStateOf(false) }
     var showPractice by remember { mutableStateOf(false) }
+    var showExamManager by remember { mutableStateOf(false) }
+    var showMockTests by remember { mutableStateOf(false) }
+    var activeExam by remember { mutableStateOf<JSONObject?>(null) }
+    var mockExams by remember { mutableStateOf(org.json.JSONArray()) }
     var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
     var questionSaved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -628,7 +633,7 @@ fun MltExamApp(context: Context) {
             }
         } else if (signedIn && role == "student" && showPractice) {
             PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
-        } else if (signedIn && role == "admin" && showQuestionBank) {
+        } else if (signedIn && activeExam != null) {\n            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, onSubmit = { answerData ->\n                scope.launch { loading = true; try {\n                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()\n                    val result = AuthApi.submitExam(token, activeExam!!.optString("attempt_id"), answerData)\n                    message = "Test submitted! Score: " + result.optString("score") + " • Correct: " + result.optString("correct") + " • Wrong: " + result.optString("wrong")\n                    activeExam = null\n                } catch (e: Exception) { message = e.message ?: "Could not submit test." }\n                loading = false }\n            })\n        } else if (signedIn && role == "admin" && showExamManager) {\n            ExamManagerScreen(token = SecureSession.load(context)?.optString("access_token").orEmpty(), onBack = { showExamManager = false }, loading = loading, message = message, onSave = { title, subject, duration, marks, negative, ids, published ->\n                loading = true\n                try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); AuthApi.createExam(token,title,subject,duration,marks,negative,ids,published); message = "Exam saved successfully." } catch(e: Exception) { message = e.message ?: "Could not save exam." }\n                loading = false\n            })\n        } else if (signedIn && role == "student" && showMockTests) {\n            MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->\n                scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }\n            })\n        } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
                 onBack = { showQuestionBank = false },
                 onSave = { subject, topic, question, options, correct, explanation, difficulty, published ->
@@ -692,7 +697,7 @@ fun MltExamApp(context: Context) {
                         Text("ADMINISTRATION", color = Muted, fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                         FeatureTile("Question Bank", "Add and organize MLT questions", "OPEN", "📚", onClick = { showQuestionBank = true; message = ""; questionSaved = false })
-                        FeatureTile("Exam Manager", "Create tests and configure exam settings", "COMING SOON", "📝")
+                        FeatureTile("Exam Manager", "Create tests and configure exam settings", "OPEN", "📝", onClick = { showExamManager = true; message = "" })
                         FeatureTile("Student Results", "Review attempts and performance", "COMING SOON", "📊")
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -714,7 +719,7 @@ fun MltExamApp(context: Context) {
                         })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)) {
-                                FeatureTile("Mock Tests", "Full-length exam practice", "COMING SOON", "⏱️")
+                                FeatureTile("Mock Tests", "Full-length exam practice", "OPEN", "⏱️", onClick = {\n                                    scope.launch { loading = true; message = ""; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); mockExams = AuthApi.publishedExams(token); showMockTests = true } catch(e: Exception) { message = e.message ?: "Could not load mock tests." }; loading = false }\n                                })
                             }
                             Box(Modifier.weight(1f)) {
                                 FeatureTile("My Results", "Scores and answer review", "COMING SOON", "📈")
