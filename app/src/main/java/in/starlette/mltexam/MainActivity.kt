@@ -414,11 +414,18 @@ private fun SubjectManagementScreen(
     onBack: () -> Unit,
     loading: Boolean,
     message: String,
-    onAdd: (String, String, Boolean) -> Unit
+    onAdd: (String, String, Boolean) -> Unit,
+    onEdit: (String, String, String, Boolean) -> Unit,
+    onDelete: (String) -> Unit
 ) {
     var subjectName by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var published by remember { mutableStateOf(true) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var deleting by remember { mutableStateOf<JSONObject?>(null) }
+    var editName by remember { mutableStateOf("") }
+    var editDescription by remember { mutableStateOf("") }
+    var editPublished by remember { mutableStateOf(true) }
     Scaffold(containerColor = Canvas) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -456,13 +463,48 @@ private fun SubjectManagementScreen(
                             Text(item.optString("name"), color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Text(item.optString("description").ifBlank { "MLT study subject" }, color = Muted, fontSize = 11.sp)
                         }
-                        Text(if (item.optBoolean("is_published")) "LIVE" else "HIDDEN",
-                            color = if (item.optBoolean("is_published")) Color(0xFF267343) else Muted,
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(if (item.optBoolean("is_published")) "LIVE" else "HIDDEN",
+                                color = if (item.optBoolean("is_published")) Color(0xFF267343) else Muted,
+                                fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Row {
+                                TextButton(onClick = {
+                                    editing = item
+                                    editName = item.optString("name")
+                                    editDescription = item.optString("description")
+                                    editPublished = item.optBoolean("is_published")
+                                }) { Text("Edit", color = Purple) }
+                                TextButton(onClick = { deleting = item }) { Text("Delete", color = Color(0xFFB3261E)) }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+    editing?.let { item ->
+        AlertDialog(onDismissRequest = { editing = null },
+            title = { Text("Edit subject") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(editName, { editName = it }, label = { Text("Subject name") }, singleLine = true)
+                OutlinedTextField(editDescription, { editDescription = it }, label = { Text("Description") })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(editPublished, { editPublished = it }); Text("Visible to students")
+                }
+            } },
+            confirmButton = { TextButton(onClick = {
+                onEdit(item.optString("id"), editName, editDescription, editPublished); editing = null
+            }, enabled = editName.isNotBlank()) { Text("Save changes") } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
+    }
+    deleting?.let { item ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("Delete subject?") },
+            text = { Text("This removes the subject from the catalogue.") },
+            confirmButton = { TextButton(onClick = { onDelete(item.optString("id")); deleting = null }) {
+                Text("Delete", color = Color(0xFFB3261E))
+            } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
     }
 }
 
