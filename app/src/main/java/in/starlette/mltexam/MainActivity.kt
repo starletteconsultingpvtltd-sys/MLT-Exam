@@ -457,7 +457,6 @@ private fun PracticeScreen(
 }
 
 @Composable
-@Composable
 private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend (String,String,Int,Double,Double,List<String>,Boolean) -> Unit,
     loading: Boolean, message: String) {
     var title by remember { mutableStateOf("") }
@@ -596,6 +595,7 @@ private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Un
     }
 }
 
+@Composable
 fun MltExamApp(context: Context) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
