@@ -1389,6 +1389,28 @@ fun MltExamApp(context: Context) {
                         } catch (e: Exception) { message = e.message ?: "Could not add subject." }
                         loading = false
                     }
+                }, onEdit = { id, subjectName, description, published ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.updateSubject(token, id, subjectName, description, published)
+                            subjects = AuthApi.getSubjects(token)
+                            message = "Subject updated successfully."
+                        } catch (e: Exception) { message = e.message ?: "Could not update subject." }
+                        loading = false
+                    }
+                }, onDelete = { id ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.deleteSubject(token, id)
+                            subjects = AuthApi.getSubjects(token)
+                            message = "Subject deleted."
+                        } catch (e: Exception) { message = e.message ?: "Could not delete subject." }
+                        loading = false
+                    }
                 })
         } else if (signedIn && role == "student" && showSubjectStudy) {
             SubjectStudyScreen(subjects = subjects, questions = practiceQuestions,
