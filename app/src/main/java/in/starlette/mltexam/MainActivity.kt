@@ -557,13 +557,28 @@ private fun SubjectStudyScreen(
 
 @Composable
 private fun QuestionBankScreen(
+    token: String,
     onBack: () -> Unit,
     onSave: (String, String, String, List<String>, Int, String, String, Boolean) -> Unit,
+    onUpdate: (String, String, String, String, Boolean) -> Unit,
+    onDelete: (String) -> Unit,
     loading: Boolean,
     message: String,
     saved: Boolean,
     onClearMessage: () -> Unit
 ) {
+    var questionRows by remember { mutableStateOf(org.json.JSONArray()) }
+    var loadError by remember { mutableStateOf("") }
+    var editingQuestion by remember { mutableStateOf<JSONObject?>(null) }
+    var deletingQuestion by remember { mutableStateOf<JSONObject?>(null) }
+    var editSubject by remember { mutableStateOf("") }
+    var editTopic by remember { mutableStateOf("") }
+    var editText by remember { mutableStateOf("") }
+    var editPublished by remember { mutableStateOf(false) }
+    LaunchedEffect(token) {
+        try { questionRows = AuthApi.adminQuestionsFull(token); loadError = "" }
+        catch (e: Exception) { loadError = e.message ?: "Could not load saved questions." }
+    }
     var subject by remember { mutableStateOf("") }
     var topic by remember { mutableStateOf("") }
     var question by remember { mutableStateOf("") }
@@ -634,7 +649,52 @@ private fun QuestionBankScreen(
                     }
                 }
             }
+            Divider(color = Color(0xFFEAE5F5))
+            Text("SAVED QUESTIONS  •  ${questionRows.length()}", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            if (loadError.isNotBlank()) Text(loadError, color = Color(0xFFB3261E), fontSize = 12.sp)
+            if (questionRows.length() == 0 && loadError.isBlank()) Text("No saved questions found yet.", color = Muted, fontSize = 12.sp)
+            for (i in 0 until questionRows.length()) {
+                val item = questionRows.optJSONObject(i) ?: continue
+                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(item.optString("subject") + " • " + item.optString("topic"), color = Purple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(item.optString("question_text"), color = Ink, fontSize = 13.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                editingQuestion = item
+                                editSubject = item.optString("subject")
+                                editTopic = item.optString("topic")
+                                editText = item.optString("question_text")
+                                editPublished = item.optBoolean("is_published")
+                            }) { Text("Edit") }
+                            TextButton(onClick = { deletingQuestion = item }) { Text("Delete", color = Color(0xFFB3261E)) }
+                        }
+                    }
+                }
+            }
         }
+    }
+    editingQuestion?.let { item ->
+        AlertDialog(onDismissRequest = { editingQuestion = null }, title = { Text("Edit question") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(editSubject, { editSubject = it }, label = { Text("Subject") }, singleLine = true)
+                OutlinedTextField(editTopic, { editTopic = it }, label = { Text("Topic") }, singleLine = true)
+                OutlinedTextField(editText, { editText = it }, label = { Text("Question") }, minLines = 3)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(editPublished, { editPublished = it }); Text("Published for students")
+                }
+                Text("Answer options and answer key remain unchanged in this quick editor.", color = Muted, fontSize = 10.sp)
+            } },
+            confirmButton = { TextButton(enabled = editSubject.isNotBlank() && editText.isNotBlank(), onClick = {
+                onUpdate(item.optString("id"), editSubject, editTopic, editText, editPublished); editingQuestion = null
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editingQuestion = null }) { Text("Cancel") } })
+    }
+    deletingQuestion?.let { item ->
+        AlertDialog(onDismissRequest = { deletingQuestion = null }, title = { Text("Delete question?") },
+            text = { Text("This question will be removed from the question bank. Exams already using it may be affected.") },
+            confirmButton = { TextButton(onClick = { onDelete(item.optString("id")); deletingQuestion = null }) { Text("Delete", color = Color(0xFFB3261E)) } },
+            dismissButton = { TextButton(onClick = { deletingQuestion = null }) { Text("Cancel") } })
     }
 }
 
@@ -982,7 +1042,17 @@ private fun PracticeScreen(
 
 @Composable
 private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: (String,String,Int,Double,Double,List<String>,Boolean) -> Unit,
+    onUpdate: (String,String,String,Int,Double,Double,Boolean) -> Unit, onDelete: (String) -> Unit,
     loading: Boolean, message: String) {
+    var existingExams by remember { mutableStateOf(org.json.JSONArray()) }
+    var editingExam by remember { mutableStateOf<JSONObject?>(null) }
+    var deletingExam by remember { mutableStateOf<JSONObject?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editSubject by remember { mutableStateOf("") }
+    var editDuration by remember { mutableStateOf("60") }
+    var editMarks by remember { mutableStateOf("1") }
+    var editNegative by remember { mutableStateOf("0") }
+    var editPublished by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var duration by remember { mutableStateOf("60") }
@@ -993,7 +1063,10 @@ private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: (String
     val selected = remember { mutableStateListOf<String>() }
     var loadError by remember { mutableStateOf("") }
     LaunchedEffect(token) {
-        try { pool = AuthApi.adminQuestions(token) } catch (e: Exception) { loadError = e.message ?: "Could not load questions." }
+        try {
+            pool = AuthApi.adminQuestions(token)
+            existingExams = AuthApi.adminExams(token)
+        } catch (e: Exception) { loadError = e.message ?: "Could not load questions or exams." }
     }
     Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1039,6 +1112,57 @@ private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: (String
             Text(if (loading) "Saving..." else "Save Exam")
         }
         Text("Note: Unpublished exams stay hidden from students.", color = Muted, fontSize = 11.sp)
+        Divider(color = Color(0xFFEAE5F5))
+        Text("CREATED EXAMS  •  ${existingExams.length()}", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        if (existingExams.length() == 0) Text("No exams created yet.", color = Muted, fontSize = 12.sp)
+        for (i in 0 until existingExams.length()) {
+            val item = existingExams.optJSONObject(i) ?: continue
+            Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(item.optString("title"), color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(item.optString("subject") + " • " + item.optInt("duration_minutes") + " min • " +
+                        (if (item.optBoolean("is_published")) "PUBLISHED" else "DRAFT"), color = Muted, fontSize = 11.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            editingExam = item
+                            editTitle = item.optString("title")
+                            editSubject = item.optString("subject")
+                            editDuration = item.optInt("duration_minutes", 60).toString()
+                            editMarks = item.optDouble("marks_per_question", 1.0).toString()
+                            editNegative = item.optDouble("negative_marks", 0.0).toString()
+                            editPublished = item.optBoolean("is_published")
+                        }) { Text("Edit") }
+                        TextButton(onClick = { deletingExam = item }) { Text("Delete", color = Color(0xFFB3261E)) }
+                    }
+                }
+            }
+        }
+    }
+    editingExam?.let { item ->
+        AlertDialog(onDismissRequest = { editingExam = null }, title = { Text("Edit mock exam") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                OutlinedTextField(editTitle, { editTitle = it }, label = { Text("Exam title") }, singleLine = true)
+                OutlinedTextField(editSubject, { editSubject = it }, label = { Text("Subject") }, singleLine = true)
+                OutlinedTextField(editDuration, { editDuration = it }, label = { Text("Duration (minutes)") }, singleLine = true)
+                OutlinedTextField(editMarks, { editMarks = it }, label = { Text("Marks per question") }, singleLine = true)
+                OutlinedTextField(editNegative, { editNegative = it }, label = { Text("Negative marks") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(editPublished, { editPublished = it }); Text("Published for students")
+                }
+                Text("Question selection stays as originally created.", color = Muted, fontSize = 10.sp)
+            } },
+            confirmButton = { TextButton(enabled = editTitle.isNotBlank() && (editDuration.toIntOrNull() ?: 0) in 1..300 &&
+                (editMarks.toDoubleOrNull() ?: 0.0) > 0 && (editNegative.toDoubleOrNull() ?: -1.0) >= 0, onClick = {
+                onUpdate(item.optString("id"), editTitle, editSubject, editDuration.toInt(), editMarks.toDouble(),
+                    editNegative.toDouble(), editPublished); editingExam = null
+            }) { Text("Save changes") } },
+            dismissButton = { TextButton(onClick = { editingExam = null }) { Text("Cancel") } })
+    }
+    deletingExam?.let { item ->
+        AlertDialog(onDismissRequest = { deletingExam = null }, title = { Text("Delete mock exam?") },
+            text = { Text("This removes the exam setup. If students have attempts, the server may block deletion to protect their result history.") },
+            confirmButton = { TextButton(onClick = { onDelete(item.optString("id")); deletingExam = null }) { Text("Delete", color = Color(0xFFB3261E)) } },
+            dismissButton = { TextButton(onClick = { deletingExam = null }) { Text("Cancel") } })
     }
 }
 
@@ -1361,17 +1485,41 @@ fun MltExamApp(context: Context) {
                 loading = false }
             })
         } else if (signedIn && role == "admin" && showExamManager) {
-            ExamManagerScreen(token = SecureSession.load(context)?.optString("access_token").orEmpty(), onBack = { showExamManager = false }, loading = loading, message = message, onSave = { title, subject, duration, marks, negative, ids, published ->
-                scope.launch {
-                    loading = true
-                    try {
-                        val token = SecureSession.load(context)?.optString("access_token").orEmpty()
-                        AuthApi.createExam(token, title, subject, duration, marks, negative, ids, published)
-                        message = "Exam saved successfully."
-                    } catch (e: Exception) { message = e.message ?: "Could not save exam." }
-                    loading = false
-                }
-            })
+            ExamManagerScreen(token = SecureSession.load(context)?.optString("access_token").orEmpty(),
+                onBack = { showExamManager = false }, loading = loading, message = message,
+                onSave = { title, subject, duration, marks, negative, ids, published ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.createExam(token, title, subject, duration, marks, negative, ids, published)
+                            message = "Exam saved successfully."
+                        } catch (e: Exception) { message = e.message ?: "Could not save exam." }
+                        loading = false
+                    }
+                },
+                onUpdate = { id, title, subject, duration, marks, negative, published ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.updateExam(token, id, title, subject, duration, marks, negative, published)
+                            message = "Exam updated successfully."
+                        } catch (e: Exception) { message = e.message ?: "Could not update exam." }
+                        loading = false
+                    }
+                },
+                onDelete = { id ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.deleteExam(token, id)
+                            message = "Exam deleted."
+                        } catch (e: Exception) { message = e.message ?: "Could not delete exam; student attempts may exist." }
+                        loading = false
+                    }
+                })
         } else if (signedIn && role == "student" && showMockTests) {
             MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->
                 scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId); SecureSession.saveActive(context, activeExam!!) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }
@@ -1426,6 +1574,7 @@ fun MltExamApp(context: Context) {
                 })
         } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
+                token = SecureSession.load(context)?.optString("access_token").orEmpty(),
                 onBack = { showQuestionBank = false },
                 onSave = { subject, topic, question, options, correct, explanation, difficulty, published ->
                     scope.launch {
@@ -1436,15 +1585,33 @@ fun MltExamApp(context: Context) {
                             AuthApi.addQuestion(token, subject, topic, question, options, correct, explanation, difficulty, published)
                             questionSaved = true
                             message = "Question saved successfully."
-                        } catch (e: Exception) {
-                            message = e.message ?: "Could not save question."
-                        }
+                        } catch (e: Exception) { message = e.message ?: "Could not save question." }
                         loading = false
                     }
                 },
-                loading = loading,
-                message = message,
-                saved = questionSaved,
+                onUpdate = { id, subject, topic, question, published ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.updateQuestion(token, id, subject, topic, question, published)
+                            message = "Question updated successfully."
+                        } catch (e: Exception) { message = e.message ?: "Could not update question." }
+                        loading = false
+                    }
+                },
+                onDelete = { id ->
+                    scope.launch {
+                        loading = true
+                        try {
+                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                            AuthApi.deleteQuestion(token, id)
+                            message = "Question deleted."
+                        } catch (e: Exception) { message = e.message ?: "Could not delete question." }
+                        loading = false
+                    }
+                },
+                loading = loading, message = message, saved = questionSaved,
                 onClearMessage = { message = ""; questionSaved = false }
             )
         } else if (signedIn) {
