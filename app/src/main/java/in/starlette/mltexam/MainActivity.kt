@@ -1,12 +1,15 @@
 package com.starlette.mltexam
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -409,6 +413,21 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
     onImport: (org.json.JSONArray, Boolean) -> Unit) {
     var csv by remember { mutableStateOf("") }
     var publish by remember { mutableStateOf(false) }
+    var fileMessage by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not open the selected file.")
+                require(bytes.size <= 5 * 1024 * 1024) { "CSV file must be 5 MB or smaller." }
+                csv = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+                fileMessage = "File loaded. Please check the detected rows before importing."
+            } catch (e: Exception) {
+                fileMessage = e.message ?: "Could not read this file. Choose a UTF-8 CSV."
+            }
+        }
+    }
     val parsed = remember(csv) { parseQuestionCsv(csv) }
     val dataRows = parsed.drop(1).filter { it.size >= 8 && it[0].isNotBlank() && it[2].isNotBlank() }
     Scaffold(containerColor = Canvas) { padding ->
@@ -425,7 +444,13 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
                     Text("Use A/B/C/D (or 0/1/2/3) for correct_option. First row must be the header. Quote cells containing commas.", color = Muted, fontSize = 11.sp)
                 }
             }
-            OutlinedTextField(csv, { csv = it }, label = { Text("Paste CSV content here") },
+            OutlinedButton(
+                onClick = { filePicker.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/csv", "text/csv", "application/octet-stream")) },
+                enabled = !loading,
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) { Text("Choose CSV File") }
+            if (fileMessage.isNotBlank()) Text(fileMessage, color = Purple, fontSize = 12.sp)
+            OutlinedTextField(csv, { csv = it }, label = { Text("Or paste CSV content here") },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 190.dp), minLines = 8)
             Text("Valid question rows detected: ${dataRows.size}", color = Purple, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
