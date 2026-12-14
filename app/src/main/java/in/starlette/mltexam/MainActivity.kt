@@ -29,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -381,6 +384,45 @@ private fun QuestionBankScreen(
 }
 
 
+private fun csvCell(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+
+private fun parseQuestionPdfText(input: String): String {
+    val header = listOf("subject", "topic", "question", "option_a", "option_b", "option_c", "option_d", "correct_option", "explanation", "difficulty")
+    val records = mutableListOf<List<String>>()
+    val current = linkedMapOf<String, String>()
+    val aliases = mapOf(
+        "subject" to "subject", "topic" to "topic", "question" to "question",
+        "a" to "option_a", "option a" to "option_a", "option_a" to "option_a",
+        "b" to "option_b", "option b" to "option_b", "option_b" to "option_b",
+        "c" to "option_c", "option c" to "option_c", "option_c" to "option_c",
+        "d" to "option_d", "option d" to "option_d", "option_d" to "option_d",
+        "correct" to "correct_option", "answer" to "correct_option",
+        "explanation" to "explanation", "difficulty" to "difficulty"
+    )
+    fun saveRecord() {
+        if (current["question"].orEmpty().isNotBlank()) {
+            records.add(header.map { current[it].orEmpty() }.toMutableList().also {
+                if (it[9].isBlank()) it[9] = "Medium"
+            })
+        }
+        current.clear()
+    }
+    input.lineSequence().forEach { raw ->
+        val line = raw.trim()
+        val match = Regex("(?i)^([a-z_ ]+)\\s*[:.)-]\\s*(.*)$").matchEntire(line)
+        if (match != null) {
+            val label = match.groupValues[1].trim().lowercase()
+            val key = aliases[label]
+            if (key != null) {
+                if (key == "subject" && current["question"].orEmpty().isNotBlank()) saveRecord()
+                current[key] = match.groupValues[2].trim()
+            }
+        }
+    }
+    saveRecord()
+    return (listOf(header) + records).joinToString("\n") { row -> row.joinToString(",") { csvCell(it) } }
+}
+
 private fun parseQuestionCsv(input: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
     val row = mutableListOf<String>()
@@ -418,13 +460,28 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("Could not open the selected file.")
-                require(bytes.size <= 5 * 1024 * 1024) { "CSV file must be 5 MB or smaller." }
-                csv = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-                fileMessage = "File loaded. Please check the detected rows before importing."
+                val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+                val isPdf = mime == "application/pdf" || uri.lastPathSegment.orEmpty().lowercase().endsWith(".pdf")
+                if (isPdf) {
+                    PDFBoxResourceLoader.init(context)
+                    val extracted = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        PDDocument.load(stream).use { document ->
+                            require(document.numberOfPages <= 100) { "PDF is limited to 100 pages." }
+                            PDFTextStripper().getText(document)
+                        }
+                    } ?: throw IllegalStateException("Could not open the selected PDF.")
+                    require(extracted.isNotBlank()) { "No selectable text found. Scanned/image-only PDFs are not supported yet." }
+                    csv = parseQuestionPdfText(extracted)
+                    fileMessage = "PDF text extracted. Review detected questions before importing."
+                } else {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Could not open the selected file.")
+                    require(bytes.size <= 5 * 1024 * 1024) { "Selected file must be 5 MB or smaller." }
+                    csv = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+                    fileMessage = "CSV loaded. Please check the detected rows before importing."
+                }
             } catch (e: Exception) {
-                fileMessage = e.message ?: "Could not read this file. Choose a UTF-8 CSV."
+                fileMessage = e.message ?: "Could not read this file. Choose a text-based PDF or UTF-8 CSV."
             }
         }
     }
@@ -435,7 +492,7 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("← Back to dashboard") }
             Text("Bulk Question Import", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("Paste CSV rows to add many MCQs at once. Excel files can be saved as CSV first.", color = Muted, fontSize = 13.sp)
+            Text("Import MCQs from CSV or a text-based PDF. Excel files can be saved as CSV first.", color = Muted, fontSize = 13.sp)
             Surface(color = Color.White, shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("CSV COLUMN ORDER", color = Purple, fontWeight = FontWeight.Bold, fontSize = 11.sp)
@@ -445,10 +502,10 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
                 }
             }
             OutlinedButton(
-                onClick = { filePicker.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/csv", "text/csv", "application/octet-stream")) },
+                onClick = { filePicker.launch(arrayOf("text/*", "application/pdf", "application/vnd.ms-excel", "application/csv", "text/csv", "application/octet-stream")) },
                 enabled = !loading,
                 modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text("Choose CSV File") }
+            ) { Text("Choose CSV or PDF File") }
             if (fileMessage.isNotBlank()) Text(fileMessage, color = Purple, fontSize = 12.sp)
             OutlinedTextField(csv, { csv = it }, label = { Text("Or paste CSV content here") },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 190.dp), minLines = 8)
@@ -475,7 +532,7 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
             }, enabled = !loading && dataRows.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 Text(if (loading) "Importing..." else "Import Questions")
             }
-            Text("Rows with missing options or invalid correct answers are skipped.", color = Muted, fontSize = 11.sp)
+            Text("PDF format: Subject:, Topic:, Question:, A:, B:, C:, D:, Correct:, Explanation:, Difficulty: (one field per line). Scanned/image-only PDFs are not supported. Rows with missing options or invalid answers are skipped.", color = Muted, fontSize = 11.sp)
         }
     }
 }
