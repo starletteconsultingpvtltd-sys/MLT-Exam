@@ -165,6 +165,29 @@ private object AuthApi {
 }
 
 @Composable
+private fun FeatureTile(title: String, description: String, status: String, emoji: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color.White,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 1.dp
+    ) {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(emoji, fontSize = 23.sp)
+                Surface(color = Color(0xFFF1EEFC), shape = RoundedCornerShape(50)) {
+                    Text(status, color = Purple, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+                }
+            }
+            Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+        }
+    }
+}
+
+@Composable
 fun MltExamApp(context: Context) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -194,20 +217,86 @@ fun MltExamApp(context: Context) {
             }
         } else if (signedIn) {
             Scaffold(containerColor = Canvas) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("MLT EXAM", color = Purple, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Text(if (role == "admin") "Admin Dashboard" else "Welcome to MLT Exam",
-                        color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text(accountEmail, color = Muted)
-                    Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (role == "admin") "Administrator access" else "Student account", color = Purple, fontWeight = FontWeight.Bold)
-                            Text(if (role == "admin") "Admin tools will appear here in the next module."
-                                else "Your tests, practice sets and results will appear here.", color = Ink)
+                Column(
+                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("MLT EXAM", color = Purple, fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 2.sp, fontSize = 16.sp)
+                            Text(if (role == "admin") "ADMIN CONSOLE" else "STUDENT LEARNING", color = Muted,
+                                fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Surface(color = Color(0xFFECE7FF), shape = RoundedCornerShape(50)) {
+                            Text(if (role == "admin") "ADMIN" else "STUDENT", color = Purple,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Button(onClick = { SecureSession.clear(context); signedIn = false; password = ""; message = "Signed out." },
-                        modifier = Modifier.fillMaxWidth()) { Text("Sign Out") }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = Purple
+                    ) {
+                        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (role == "admin") "Welcome, Administrator" else "Hello, future Lab Professional! 👋",
+                                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text(if (role == "admin") "Manage learning content and monitor exam activity."
+                                else "Your MLT exam preparation journey starts here.",
+                                color = Color(0xFFECE7FF), fontSize = 14.sp)
+                            Text(accountEmail, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                        }
+                    }
+
+                    if (role == "admin") {
+                        Text("ADMINISTRATION", color = Muted, fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                        FeatureTile("Question Bank", "Add and organize MLT questions", "COMING SOON", "📚")
+                        FeatureTile("Exam Manager", "Create tests and configure exam settings", "COMING SOON", "📝")
+                        FeatureTile("Student Results", "Review attempts and performance", "COMING SOON", "📊")
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("YOUR LEARNING SPACE", color = Muted, fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                            Text("Build your skills", color = Purple, fontSize = 11.sp)
+                        }
+                        FeatureTile("Practice MCQs", "Topic-wise questions for daily practice", "COMING SOON", "🎯")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                FeatureTile("Mock Tests", "Full-length exam practice", "COMING SOON", "⏱️")
+                            }
+                            Box(Modifier.weight(1f)) {
+                                FeatureTile("My Results", "Scores and answer review", "COMING SOON", "📈")
+                            }
+                        }
+                        FeatureTile("Explore Subjects", "Hematology • Biochemistry • Microbiology", "COMING SOON", "🔬")
+                    }
+
+                    Surface(color = Color.White, shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("ACCOUNT", color = Purple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(accountEmail, color = Ink, fontSize = 13.sp)
+                                Text("Your account is securely signed in", color = Muted, fontSize = 11.sp)
+                            }
+                            TextButton(onClick = {
+                                SecureSession.clear(context)
+                                signedIn = false
+                                password = ""
+                                message = "Signed out."
+                            }) { Text("Sign Out", color = Purple, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                    Text("MLT EXAM • Learn. Practice. Improve.", color = Muted,
+                        modifier = Modifier.fillMaxWidth(), fontSize = 11.sp)
                 }
             }
         } else {
