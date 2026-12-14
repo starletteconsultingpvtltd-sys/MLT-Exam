@@ -194,6 +194,60 @@ private object AuthApi {
             .put("is_published", published)
         post("/rest/v1/questions", payload, token)
     }
+
+
+    private suspend fun getArray(path: String, token: String): org.json.JSONArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(base + path).header("apikey", apiKey)
+            .header("Authorization", "Bearer " + token).get().build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Request failed (" + res.code + "): " + raw.take(180))
+            org.json.JSONArray(raw)
+        }
+    }
+
+    private suspend fun insertRows(path: String, payload: org.json.JSONArray, token: String): org.json.JSONArray =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder().url(base + path).header("apikey", apiKey)
+                .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .header("Prefer", "return=representation")
+                .post(payload.toString().toRequestBody(jsonType)).build()
+            client.newCall(request).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) throw IllegalStateException("Save failed (" + res.code + "): " + raw.take(220))
+                org.json.JSONArray(raw)
+            }
+        }
+
+    suspend fun adminQuestions(token: String) =
+        getArray("/rest/v1/questions?select=id,subject,topic,question_text&order=created_at.desc", token)
+
+    suspend fun createExam(token: String, title: String, subject: String, duration: Int,
+        marks: Double, negative: Double, ids: List<String>, published: Boolean) {
+        require(ids.isNotEmpty()) { "Select at least one question." }
+        val exam = JSONObject().put("title", title.trim()).put("subject", subject.trim().ifBlank { "All Subjects" })
+            .put("duration_minutes", duration).put("marks_per_question", marks)
+            .put("negative_marks", negative).put("is_published", published)
+        val created = insertRows("/rest/v1/exams", org.json.JSONArray().put(exam), token)
+        val examId = created.optJSONObject(0)?.optString("id").orEmpty()
+        check(examId.isNotBlank()) { "Exam was created but its ID was not returned." }
+        val links = org.json.JSONArray()
+        ids.forEachIndexed { index, id ->
+            links.put(JSONObject().put("exam_id", examId).put("question_id", id).put("position", index + 1))
+        }
+        insertRows("/rest/v1/exam_questions", links, token)
+    }
+
+    suspend fun publishedExams(token: String) =
+        getArray("/rest/v1/exams?select=id,title,subject,duration_minutes,marks_per_question,negative_marks,created_at&is_published=eq.true&order=created_at.desc", token)
+
+    suspend fun startExam(token: String, examId: String) =
+        post("/rest/v1/rpc/start_mock_exam", JSONObject().put("p_exam_id", examId), token)
+
+    suspend fun submitExam(token: String, attemptId: String, answers: JSONObject) =
+        post("/rest/v1/rpc/submit_mock_exam", JSONObject().put("p_attempt_id", attemptId)
+            .put("p_answers", answers.optJSONArray("answers") ?: org.json.JSONArray()), token)
+
 }
 
 @Composable
@@ -403,6 +457,144 @@ private fun PracticeScreen(
 }
 
 @Composable
+@Composable
+private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend (String,String,Int,Double,Double,List<String>,Boolean) -> Unit,
+    loading: Boolean, message: String) {
+    var title by remember { mutableStateOf("") }
+    var subject by remember { mutableStateOf("") }
+    var duration by remember { mutableStateOf("60") }
+    var marks by remember { mutableStateOf("1") }
+    var negative by remember { mutableStateOf("0") }
+    var published by remember { mutableStateOf(false) }
+    var pool by remember { mutableStateOf(org.json.JSONArray()) }
+    val selected = remember { mutableStateListOf<String>() }
+    var loadError by remember { mutableStateOf("") }
+    LaunchedEffect(token) {
+        try { pool = AuthApi.adminQuestions(token) } catch (e: Exception) { loadError = e.message ?: "Could not load questions." }
+    }
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text("← Back to dashboard") }
+        Text("Exam Manager", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("Create a mock test from your Question Bank.", color = Muted, fontSize = 13.sp)
+        OutlinedTextField(title, { title = it }, label = { Text("Exam title") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(subject, { subject = it }, label = { Text("Subject (e.g. Hematology)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(duration, { duration = it }, label = { Text("Minutes") }, modifier = Modifier.weight(1f), singleLine = true)
+            OutlinedTextField(marks, { marks = it }, label = { Text("Marks / Q") }, modifier = Modifier.weight(1f), singleLine = true)
+            OutlinedTextField(negative, { negative = it }, label = { Text("Negative") }, modifier = Modifier.weight(1f), singleLine = true)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(published, { published = it })
+            Text("Publish immediately", color = Ink, fontSize = 13.sp)
+        }
+        Text("SELECT QUESTIONS  •  ${selected.size} selected", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        if (loadError.isNotBlank()) Text(loadError, color = Color(0xFFB3261E), fontSize = 12.sp)
+        if (pool.length() == 0 && loadError.isBlank()) Text("No questions found. Add questions in Question Bank first.", color = Muted)
+        for (i in 0 until pool.length()) {
+            val q = pool.optJSONObject(i) ?: continue
+            val id = q.optString("id")
+            Surface(color = Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.clickable { if (selected.contains(id)) selected.remove(id) else selected.add(id) }
+                    .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(selected.contains(id), { if (it) selected.add(id) else selected.remove(id) })
+                    Column(Modifier.weight(1f)) {
+                        Text(q.optString("subject") + " • " + q.optString("topic"), color = Purple, fontSize = 10.sp)
+                        Text(q.optString("question_text"), color = Ink, fontSize = 12.sp, maxLines = 2)
+                    }
+                }
+            }
+        }
+        if (message.isNotBlank()) Text(message, color = if (message.contains("success", true)) Color(0xFF267343) else Color(0xFFB3261E), fontSize = 12.sp)
+        Button(onClick = {
+            val d = duration.toIntOrNull(); val m = marks.toDoubleOrNull(); val n = negative.toDoubleOrNull()
+            if (title.isBlank()) loadError = "Enter exam title."
+            else if (d == null || d !in 1..300 || m == null || m <= 0 || n == null || n < 0) loadError = "Check duration and marks values."
+            else if (selected.isEmpty()) loadError = "Select at least one question."
+            else { loadError = ""; kotlinx.coroutines.GlobalScope.launch { onSave(title, subject, d, m, n, selected.toList(), published) } }
+        }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+            Text(if (loading) "Saving..." else "Save Exam")
+        }
+        Text("Note: Unpublished exams stay hidden from students.", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MockTestsScreen(exams: org.json.JSONArray, onBack: () -> Unit, onStart: (String) -> Unit,
+    loading: Boolean, message: String) {
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        TextButton(onClick = onBack) { Text("← Back to dashboard") }
+        Text("Mock Tests", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Choose a published test to begin.", color = Muted, fontSize = 13.sp)
+        if (message.isNotBlank()) Text(message, color = Color(0xFFB3261E), fontSize = 12.sp)
+        if (exams.length() == 0) Text("No mock tests published yet. Please check again later.", color = Muted)
+        for (i in 0 until exams.length()) {
+            val exam = exams.optJSONObject(i) ?: continue
+            Surface(color = Color.White, shape = RoundedCornerShape(18.dp), shadowElevation = 1.dp) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(exam.optString("title"), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(exam.optString("subject"), color = Purple, fontSize = 12.sp)
+                    Text("${exam.optInt("duration_minutes")} minutes  •  ${exam.optDouble("marks_per_question")} marks/question  •  Negative: ${exam.optDouble("negative_marks")}",
+                        color = Muted, fontSize = 12.sp)
+                    Button(onClick = { onStart(exam.optString("id")) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                        Text("Start Test")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Unit, onBack: () -> Unit, loading: Boolean) {
+    val questions = data.optJSONArray("questions") ?: org.json.JSONArray()
+    val answers = remember { mutableStateMapOf<String, Int>() }
+    var index by remember { mutableIntStateOf(0) }
+    var remaining by remember { mutableIntStateOf(data.optInt("duration_minutes", 60) * 60) }
+    var submitted by remember { mutableStateOf(false) }
+    LaunchedEffect(data) {
+        while (remaining > 0 && !submitted) { kotlinx.coroutines.delay(1000); remaining-- }
+        if (remaining <= 0 && !submitted) {
+            submitted = true
+            val arr = org.json.JSONArray()
+            answers.forEach { (id, choice) -> arr.put(JSONObject().put("question_id", id).put("selected_option", choice)) }
+            onSubmit(JSONObject().put("answers", arr))
+        }
+    }
+    val q = questions.optJSONObject(index)
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("MOCK TEST", color = Purple, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')} remaining", color = if (remaining < 60) Color(0xFFB3261E) else Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Question ${index + 1} of ${questions.length()}", color = Muted, fontSize = 12.sp)
+        if (q != null) {
+            Text(q.optString("question_text"), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            val opts = q.optJSONArray("options") ?: org.json.JSONArray()
+            for (i in 0 until minOf(4, opts.length())) {
+                Row(Modifier.fillMaxWidth().clickable { answers[q.optString("id")] = i }
+                    .background(if (answers[q.optString("id")] == i) Color(0xFFECE7FF) else Color.White, RoundedCornerShape(12.dp))
+                    .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(answers[q.optString("id")] == i, { answers[q.optString("id")] = i })
+                    Text("${listOf("A","B","C","D")[i]}. ${opts.optString(i)}", color = Ink, fontSize = 13.sp)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            OutlinedButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) { Text("Previous") }
+            Button(onClick = { index = (index + 1).coerceAtMost(questions.length() - 1) }, enabled = index < questions.length() - 1) { Text("Next") }
+        }
+        Button(onClick = {
+            if (!submitted) {
+                submitted = true
+                val arr = org.json.JSONArray()
+                answers.forEach { (id, choice) -> arr.put(JSONObject().put("question_id", id).put("selected_option", choice)) }
+                onSubmit(JSONObject().put("answers", arr))
+            }
+        }, enabled = !loading && !submitted, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "Submitting..." else "Submit Test") }
+    }
+}
+
 fun MltExamApp(context: Context) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
