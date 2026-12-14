@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -49,10 +50,10 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private val Purple = Color(0xFF7055D9)
-private val Ink = Color(0xFF202033)
-private val Muted = Color(0xFF77778A)
-private val Canvas = Color(0xFFF7F6FC)
+private val Purple = Color(0xFF6545D5)
+private val Ink = Color(0xFF211B35)
+private val Muted = Color(0xFF77718B)
+private val Canvas = Color(0xFFF7F5FC)
 private val client = OkHttpClient()
 private val jsonType = "application/json; charset=utf-8".toMediaType()
 
@@ -310,30 +311,31 @@ private fun FeatureTile(title: String, description: String, status: String, emoj
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         color = Color.White,
-        shape = RoundedCornerShape(20.dp),
-        shadowElevation = 2.dp
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 3.dp,
+        tonalElevation = 1.dp
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 17.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Surface(color = Color(0xFFF0ECFF), shape = RoundedCornerShape(15.dp)) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Text(emoji, fontSize = 23.sp)
+            Surface(
+                color = Color(0xFFF0ECFF),
+                shape = RoundedCornerShape(17.dp)
+            ) {
+                Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+                    Text(emoji, fontSize = 26.sp)
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(description, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(description, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                Text(if (status == "COMING SOON") "COMING SOON" else "TAP TO OPEN",
+                    color = if (status == "COMING SOON") Muted else Purple,
+                    fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
             }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(color = Color(0xFFF1EEFC), shape = RoundedCornerShape(50)) {
-                    Text(status, color = Purple, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
-                }
-                Text("›", color = Purple, fontSize = 23.sp, lineHeight = 22.sp)
-            }
+            Text("›", color = Purple, fontSize = 28.sp, lineHeight = 30.sp)
         }
     }
 }
@@ -1202,17 +1204,28 @@ fun MltExamApp(context: Context) {
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(28.dp),
                         color = Purple,
-                        shadowElevation = 5.dp
+                        shadowElevation = 7.dp
                     ) {
-                        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (role == "admin") "Welcome, Administrator" else "Hello, future Lab Professional! 👋",
-                                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Text(if (role == "admin") "Manage learning content and monitor exam activity."
-                                else "Your MLT exam preparation journey starts here.",
-                                color = Color(0xFFECE7FF), fontSize = 14.sp)
-                            Text(accountEmail, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
+                        Box(
+                            Modifier.background(Brush.linearGradient(
+                                listOf(Color(0xFF4C1D95), Color(0xFF7657E8), Color(0xFF9B7BFF))
+                            )).padding(22.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(color = Color.White.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                                    Text(if (role == "admin") "✦ ADMIN WORKSPACE" else "✦ YOUR MLT PREP JOURNEY",
+                                        color = Color.White, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                }
+                                Text(if (role == "admin") "Everything in control." else "Learn today. Lead tomorrow. ✨",
+                                    color = Color.White, fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(if (role == "admin") "Manage question banks, publish exams and track student progress."
+                                    else "Practice smarter, take mock tests and track your progress in one place.",
+                                    color = Color(0xFFF0EAFF), fontSize = 13.sp, lineHeight = 19.sp)
+                                Text(accountEmail, color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp)
+                            }
                         }
                     }
 
@@ -1321,16 +1334,23 @@ fun MltExamApp(context: Context) {
                 }
             }
         } else {
-            Box(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()),
-                contentAlignment = Alignment.Center) {
-                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Image(painter = painterResource(id = R.drawable.ic_launcher_legacy),
-                        contentDescription = "MLT Exam logo", modifier = Modifier.size(88.dp))
-                    Text("MLT EXAM", color = Purple, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Text(if (signup) "Create your account" else "Welcome back", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text(if (signup) "Start your exam preparation." else "Sign in to continue.", color = Muted)
-                    Surface(color = Color.White, shape = RoundedCornerShape(22.dp), shadowElevation = 2.dp) {
+            Box(Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0xFFECE7FF), Canvas, Color.White))
+            ).verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(color = Color(0xFF5B35C8), shape = RoundedCornerShape(28.dp), shadowElevation = 8.dp) {
+                        Image(painter = painterResource(id = R.drawable.ic_launcher_legacy),
+                            contentDescription = "MLT Exam logo", modifier = Modifier.size(104.dp).padding(10.dp))
+                    }
+                    Text("MLT EXAM", color = Color(0xFF5B35C8), fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 2.5.sp, fontSize = 19.sp)
+                    Text("YOUR CAREER. YOUR NEXT LEVEL.", color = Muted, fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp, letterSpacing = 1.5.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(if (signup) "Create your account" else "Welcome back", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(if (signup) "Start your exam preparation." else "Sign in and continue your preparation.", color = Muted, fontSize = 13.sp)
+                    Surface(color = Color.White, shape = RoundedCornerShape(26.dp), shadowElevation = 5.dp) {
                         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (signup) OutlinedTextField(name, { name = it }, label = { Text("Full name") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true)
