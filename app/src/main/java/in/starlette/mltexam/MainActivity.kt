@@ -220,6 +220,45 @@ private object AuthApi {
             .put("description", description.trim()).put("is_published", published), token)
     }
 
+    private suspend fun patchRow(path: String, token: String, data: JSONObject) = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(base + path).header("apikey", apiKey)
+            .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+            .header("Prefer", "return=minimal").patch(data.toString().toRequestBody(jsonType)).build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Update failed (" + res.code + "): " + raw.take(220))
+        }
+    }
+
+    private suspend fun deleteRow(path: String, token: String) = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(base + path).header("apikey", apiKey)
+            .header("Authorization", "Bearer " + token).delete().build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Delete failed (" + res.code + "): " + raw.take(220))
+        }
+    }
+
+    suspend fun updateSubject(token: String, id: String, name: String, description: String, published: Boolean) =
+        patchRow("/rest/v1/subjects?id=eq.$id", token, JSONObject().put("name", name.trim())
+            .put("description", description.trim()).put("is_published", published))
+    suspend fun deleteSubject(token: String, id: String) = deleteRow("/rest/v1/subjects?id=eq.$id", token)
+
+    suspend fun updateQuestion(token: String, id: String, subject: String, topic: String, question: String, published: Boolean) =
+        patchRow("/rest/v1/questions?id=eq.$id", token, JSONObject().put("subject", subject.trim())
+            .put("topic", topic.trim()).put("question_text", question.trim()).put("is_published", published))
+    suspend fun deleteQuestion(token: String, id: String) = deleteRow("/rest/v1/questions?id=eq.$id", token)
+    suspend fun adminQuestionsFull(token: String) =
+        getArray("/rest/v1/questions?select=id,subject,topic,question_text,is_published&order=created_at.desc", token)
+
+    suspend fun adminExams(token: String) =
+        getArray("/rest/v1/exams?select=id,title,subject,duration_minutes,marks_per_question,negative_marks,is_published,created_at&order=created_at.desc", token)
+    suspend fun updateExam(token: String, id: String, title: String, subject: String, duration: Int, marks: Double, negative: Double, published: Boolean) =
+        patchRow("/rest/v1/exams?id=eq.$id", token, JSONObject().put("title", title.trim())
+            .put("subject", subject.trim()).put("duration_minutes", duration).put("marks_per_question", marks)
+            .put("negative_marks", negative).put("is_published", published))
+    suspend fun deleteExam(token: String, id: String) = deleteRow("/rest/v1/exams?id=eq.$id", token)
+
     suspend fun recover(email: String) {
         post("/auth/v1/recover", JSONObject().put("email", email.trim()))
     }
