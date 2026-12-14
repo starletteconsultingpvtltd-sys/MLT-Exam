@@ -94,6 +94,26 @@ private object SecureSession {
     fun clear(context: Context) {
         context.getSharedPreferences(file, 0).edit().clear().apply()
     }
+
+    fun saveActive(context: Context, json: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val bytes = cipher.iv + cipher.doFinal(json.toString().toByteArray())
+        context.getSharedPreferences("mlt_active_exam", 0).edit()
+            .putString("active", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+    }
+
+    fun loadActive(context: Context): JSONObject? = try {
+        val value = context.getSharedPreferences("mlt_active_exam", 0).getString("active", null) ?: return null
+        val bytes = Base64.decode(value, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size))))
+    } catch (_: Exception) { clearActive(context); null }
+
+    fun clearActive(context: Context) {
+        context.getSharedPreferences("mlt_active_exam", 0).edit().clear().apply()
+    }
 }
 
 private object AuthApi {
@@ -256,6 +276,7 @@ private object AuthApi {
     suspend fun startExam(token: String, examId: String): JSONObject {
         val result = post("/rest/v1/rpc/start_mock_exam", JSONObject().put("p_exam_id", examId), token)
         check(result.optString("attempt_id").isNotBlank()) { "Could not create exam attempt." }
+        check(result.optLong("started_at_epoch", 0L) > 0L) { "Exam start time missing. Run the latest Supabase exam timer migration." }
         check((result.optJSONArray("questions")?.length() ?: 0) > 0) { "This test has no questions yet. Please contact the administrator." }
         return result
     }
@@ -800,7 +821,9 @@ private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Un
     val questions = data.optJSONArray("questions") ?: org.json.JSONArray()
     val answers = remember { mutableStateMapOf<String, Int>() }
     var index by remember { mutableIntStateOf(0) }
-    var remaining by remember { mutableIntStateOf(data.optInt("duration_minutes", 60) * 60) }
+    val durationSeconds = data.optInt("duration_minutes", 60) * 60
+    val startedAt = data.optLong("started_at_epoch", System.currentTimeMillis() / 1000L)
+    var remaining by remember { mutableIntStateOf((durationSeconds - (System.currentTimeMillis() / 1000L - startedAt)).coerceAtLeast(0L).toInt()) }
     var submitted by remember { mutableStateOf(false) }
     LaunchedEffect(data) {
         while (remaining > 0 && !submitted) { kotlinx.coroutines.delay(1000); remaining-- }
@@ -971,6 +994,7 @@ fun MltExamApp(context: Context) {
         if (session != null) {
             accountEmail = session.second
             role = try { AuthApi.role(session.first) } catch (_: Exception) { "student" }
+            if (role == "student") activeExam = SecureSession.loadActive(context)
             signedIn = true
         }
         loading = false
@@ -1013,6 +1037,7 @@ fun MltExamApp(context: Context) {
                     val result = AuthApi.submitExam(token, activeExam!!.optString("attempt_id"), answerData)
                     message = "Test submitted! Score: " + result.optString("score") + " • Correct: " + result.optString("correct") + " • Wrong: " + result.optString("wrong")
                     activeExam = null
+                    SecureSession.clearActive(context)
                     myResults = AuthApi.myResults(token)
                     showMyResults = true
                 } catch (e: Exception) { message = e.message ?: "Could not submit test." }
@@ -1026,7 +1051,7 @@ fun MltExamApp(context: Context) {
             })
         } else if (signedIn && role == "student" && showMockTests) {
             MockTestsScreen(exams = mockExams, onBack = { showMockTests = false }, loading = loading, message = message, onStart = { examId ->
-                scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }
+                scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); activeExam = AuthApi.startExam(token, examId); SecureSession.saveActive(context, activeExam!!) } catch(e: Exception) { message = e.message ?: "Could not start test." }; loading = false }
             })
         } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
