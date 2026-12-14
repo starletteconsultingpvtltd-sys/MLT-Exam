@@ -727,7 +727,7 @@ private fun PracticeScreen(
 }
 
 @Composable
-private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend (String,String,Int,Double,Double,List<String>,Boolean) -> Unit,
+private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: (String,String,Int,Double,Double,List<String>,Boolean) -> Unit,
     loading: Boolean, message: String) {
     var title by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
@@ -738,7 +738,6 @@ private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend
     var pool by remember { mutableStateOf(org.json.JSONArray()) }
     val selected = remember { mutableStateListOf<String>() }
     var loadError by remember { mutableStateOf("") }
-    val screenScope = rememberCoroutineScope()
     LaunchedEffect(token) {
         try { pool = AuthApi.adminQuestions(token) } catch (e: Exception) { loadError = e.message ?: "Could not load questions." }
     }
@@ -781,7 +780,7 @@ private fun ExamManagerScreen(token: String, onBack: () -> Unit, onSave: suspend
             if (title.isBlank()) loadError = "Enter exam title."
             else if (d == null || d !in 1..300 || m == null || m <= 0 || n == null || n < 0) loadError = "Check duration and marks values."
             else if (selected.isEmpty()) loadError = "Select at least one question."
-            else { loadError = ""; screenScope.launch { onSave(title, subject, d, m, n, selected.toList(), published) } }
+            else { loadError = ""; onSave(title, subject, d, m, n, selected.toList(), published) }
         }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(50.dp)) {
             Text(if (loading) "Saving..." else "Save Exam")
         }
