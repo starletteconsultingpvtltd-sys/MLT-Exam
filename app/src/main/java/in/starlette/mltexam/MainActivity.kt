@@ -251,6 +251,14 @@ private object AuthApi {
     suspend fun myResults(token: String): org.json.JSONArray =
         getArray("/rest/v1/exam_attempts?select=id,exam_id,started_at,submitted_at,score,correct_count,wrong_count,status,exams(title,subject)&order=started_at.desc", token)
 
+    suspend fun reviewAttempt(token: String, attemptId: String): JSONObject =
+        post("/rest/v1/rpc/review_mock_attempt", JSONObject().put("p_attempt_id", attemptId), token)
+
+    suspend fun adminResults(token: String): org.json.JSONArray {
+        val result = post("/rest/v1/rpc/admin_mock_results", JSONObject(), token)
+        return org.json.JSONArray(result.optString("_raw", "[]"))
+    }
+
     suspend fun submitExam(token: String, attemptId: String, answers: JSONObject) =
         post("/rest/v1/rpc/submit_mock_exam", JSONObject().put("p_attempt_id", attemptId)
             .put("p_answers", answers.optJSONArray("answers") ?: org.json.JSONArray()), token)
@@ -604,7 +612,7 @@ private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Un
 }
 
 @Composable
-private fun MyResultsScreen(results: org.json.JSONArray, onBack: () -> Unit, loading: Boolean, message: String) {
+private fun MyResultsScreen(results: org.json.JSONArray, onBack: () -> Unit, onReview: (String) -> Unit, loading: Boolean, message: String) {
     Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack) { Text("← Back to dashboard") }
@@ -624,6 +632,72 @@ private fun MyResultsScreen(results: org.json.JSONArray, onBack: () -> Unit, loa
                         color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Text("Status: ${item.optString("status")}", color = Muted, fontSize = 11.sp)
                     Text("Submitted: ${item.optString("submitted_at").ifBlank { "Not submitted" }}", color = Muted, fontSize = 10.sp)
+                    if (item.optString("status") == "submitted") {
+                        TextButton(onClick = { onReview(item.optString("id")) }) { Text("Review Answers") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttemptReviewScreen(data: JSONObject, onBack: () -> Unit, loading: Boolean) {
+    val questions = data.optJSONArray("questions") ?: org.json.JSONArray()
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text("Answer Review", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Score: ${data.optString("score")}  •  Correct: ${data.optInt("correct_count")}  •  Wrong: ${data.optInt("wrong_count")}",
+            color = Purple, fontWeight = FontWeight.Bold)
+        if (loading) CircularProgressIndicator(color = Purple)
+        for (i in 0 until questions.length()) {
+            val q = questions.optJSONObject(i) ?: continue
+            val correct = q.optInt("correct_option", -1)
+            val selected = q.optInt("selected_option", -1)
+            val opts = q.optJSONArray("options") ?: org.json.JSONArray()
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 1.dp) {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("Q${i + 1}. ${q.optString("question_text")}", color = Ink, fontWeight = FontWeight.SemiBold)
+                    for (k in 0 until opts.length()) {
+                        val isCorrect = k == correct
+                        val isSelectedWrong = k == selected && selected != correct
+                        Text("${listOf("A","B","C","D").getOrElse(k) { "Option" }}. ${opts.optString(k)}" +
+                            if (isCorrect) "  ✓ Correct answer" else if (isSelectedWrong) "  ✗ Your answer" else "",
+                            color = if (isCorrect) Color(0xFF267343) else if (isSelectedWrong) Color(0xFFB3261E) else Ink,
+                            fontSize = 13.sp)
+                    }
+                    if (selected < 0) Text("Not answered", color = Muted, fontSize = 12.sp)
+                    if (q.optString("explanation").isNotBlank()) Text("Explanation: ${q.optString("explanation")}", color = Muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminResultsScreen(results: org.json.JSONArray, onBack: () -> Unit, onReview: (String) -> Unit, loading: Boolean, message: String) {
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text("← Back to dashboard") }
+        Text("Student Results", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("All mock test attempts", color = Muted, fontSize = 13.sp)
+        if (message.isNotBlank()) Text(message, color = Color(0xFFB3261E), fontSize = 12.sp)
+        if (loading) CircularProgressIndicator(color = Purple)
+        else if (results.length() == 0) Text("No student attempts yet.", color = Muted)
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 1.dp) {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.optString("student_email"), color = Purple, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(item.optString("exam_title"), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(item.optString("subject"), color = Muted, fontSize = 12.sp)
+                    Text("Score: ${item.optString("score", "—")}  •  Correct: ${item.optInt("correct_count")}  •  Wrong: ${item.optInt("wrong_count")}",
+                        color = Ink, fontSize = 13.sp)
+                    Text("Status: ${item.optString("status")}", color = Muted, fontSize = 11.sp)
+                    if (item.optString("status") == "submitted") {
+                        TextButton(onClick = { onReview(item.optString("attempt_id")) }) { Text("Review Answers") }
+                    }
                 }
             }
         }
@@ -646,7 +720,10 @@ fun MltExamApp(context: Context) {
     var showExamManager by remember { mutableStateOf(false) }
     var showMockTests by remember { mutableStateOf(false) }
     var showMyResults by remember { mutableStateOf(false) }
+    var showAdminResults by remember { mutableStateOf(false) }
     var myResults by remember { mutableStateOf(org.json.JSONArray()) }
+    var adminResults by remember { mutableStateOf(org.json.JSONArray()) }
+    var reviewData by remember { mutableStateOf<JSONObject?>(null) }
     var activeExam by remember { mutableStateOf<JSONObject?>(null) }
     var mockExams by remember { mutableStateOf(org.json.JSONArray()) }
     var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
@@ -670,8 +747,13 @@ fun MltExamApp(context: Context) {
             }
         } else if (signedIn && role == "student" && showPractice) {
             PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
+        } else if (signedIn && reviewData != null) {
+            AttemptReviewScreen(data = reviewData!!, onBack = { reviewData = null }, loading = loading)
+        } else if (signedIn && role == "admin" && showAdminResults) {
+            AdminResultsScreen(results = adminResults, onBack = { showAdminResults = false }, loading = loading, message = message,
+                onReview = { attemptId -> scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); reviewData = AuthApi.reviewAttempt(token, attemptId) } catch(e: Exception) { message = e.message ?: "Could not load answer review." }; loading = false } })
         } else if (signedIn && role == "student" && showMyResults) {
-            MyResultsScreen(results = myResults, onBack = { showMyResults = false }, loading = loading, message = message)
+            MyResultsScreen(results = myResults, onBack = { showMyResults = false }, onReview = { attemptId -> scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); reviewData = AuthApi.reviewAttempt(token, attemptId) } catch(e: Exception) { message = e.message ?: "Could not load answer review." }; loading = false } }, loading = loading, message = message)
         } else if (signedIn && activeExam != null) {
             MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, message = message, onSubmit = { answerData ->
                 scope.launch { loading = true; try {
@@ -759,7 +841,17 @@ fun MltExamApp(context: Context) {
                             fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                         FeatureTile("Question Bank", "Add and organize MLT questions", "OPEN", "📚", onClick = { showQuestionBank = true; message = ""; questionSaved = false })
                         FeatureTile("Exam Manager", "Create tests and configure exam settings", "OPEN", "📝", onClick = { showExamManager = true; message = "" })
-                        FeatureTile("Student Results", "Review attempts and performance", "COMING SOON", "📊")
+                        FeatureTile("Student Results", "Review attempts and performance", "OPEN", "📊", onClick = {
+                            scope.launch {
+                                loading = true; message = ""
+                                try {
+                                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                                    adminResults = AuthApi.adminResults(token)
+                                    showAdminResults = true
+                                } catch (e: Exception) { message = e.message ?: "Could not load student results." }
+                                loading = false
+                            }
+                        })
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween) {
