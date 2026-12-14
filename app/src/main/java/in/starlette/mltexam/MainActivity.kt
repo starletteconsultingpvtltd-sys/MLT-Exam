@@ -241,8 +241,15 @@ private object AuthApi {
     suspend fun publishedExams(token: String) =
         getArray("/rest/v1/exams?select=id,title,subject,duration_minutes,marks_per_question,negative_marks,created_at&is_published=eq.true&order=created_at.desc", token)
 
-    suspend fun startExam(token: String, examId: String) =
-        post("/rest/v1/rpc/start_mock_exam", JSONObject().put("p_exam_id", examId), token)
+    suspend fun startExam(token: String, examId: String): JSONObject {
+        val result = post("/rest/v1/rpc/start_mock_exam", JSONObject().put("p_exam_id", examId), token)
+        check(result.optString("attempt_id").isNotBlank()) { "Could not create exam attempt." }
+        check((result.optJSONArray("questions")?.length() ?: 0) > 0) { "This test has no questions yet. Please contact the administrator." }
+        return result
+    }
+
+    suspend fun myResults(token: String): org.json.JSONArray =
+        getArray("/rest/v1/exam_attempts?select=id,exam_id,started_at,submitted_at,score,correct_count,wrong_count,status,exams(title,subject)&order=started_at.desc", token)
 
     suspend fun submitExam(token: String, attemptId: String, answers: JSONObject) =
         post("/rest/v1/rpc/submit_mock_exam", JSONObject().put("p_attempt_id", attemptId)
@@ -547,7 +554,7 @@ private fun MockTestsScreen(exams: org.json.JSONArray, onBack: () -> Unit, onSta
 }
 
 @Composable
-private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Unit, onBack: () -> Unit, loading: Boolean) {
+private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Unit, onBack: () -> Unit, loading: Boolean, message: String) {
     val questions = data.optJSONArray("questions") ?: org.json.JSONArray()
     val answers = remember { mutableStateMapOf<String, Int>() }
     var index by remember { mutableIntStateOf(0) }
@@ -584,14 +591,42 @@ private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Un
             OutlinedButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) { Text("Previous") }
             Button(onClick = { index = (index + 1).coerceAtMost(questions.length() - 1) }, enabled = index < questions.length() - 1) { Text("Next") }
         }
+        if (message.isNotBlank()) Text(message, color = Color(0xFFB3261E), fontSize = 12.sp)
         Button(onClick = {
-            if (!submitted) {
-                submitted = true
-                val arr = org.json.JSONArray()
-                answers.forEach { (id, choice) -> arr.put(JSONObject().put("question_id", id).put("selected_option", choice)) }
-                onSubmit(JSONObject().put("answers", arr))
+            submitted = true
+            val arr = org.json.JSONArray()
+            answers.forEach { (id, choice) -> arr.put(JSONObject().put("question_id", id).put("selected_option", choice)) }
+            onSubmit(JSONObject().put("answers", arr))
+        }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+            Text(if (loading) "Submitting..." else if (submitted) "Retry Submission" else "Submit Test")
+        }
+    }
+}
+
+@Composable
+private fun MyResultsScreen(results: org.json.JSONArray, onBack: () -> Unit, loading: Boolean, message: String) {
+    Column(Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text("← Back to dashboard") }
+        Text("My Results", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Your mock test attempts and scores.", color = Muted, fontSize = 13.sp)
+        if (message.isNotBlank()) Text(message, color = Color(0xFFB3261E), fontSize = 12.sp)
+        if (loading) CircularProgressIndicator(color = Purple)
+        else if (results.length() == 0) Text("No submitted tests yet. Complete a mock test to see your result here.", color = Muted)
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            val exam = item.optJSONObject("exams")
+            Surface(color = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 1.dp) {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(exam?.optString("title").orEmpty().ifBlank { "Mock Test" }, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(exam?.optString("subject").orEmpty(), color = Purple, fontSize = 12.sp)
+                    Text("Score: ${item.optString("score", "—")}  •  Correct: ${item.optInt("correct_count")}  •  Wrong: ${item.optInt("wrong_count")}",
+                        color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Status: ${item.optString("status")}", color = Muted, fontSize = 11.sp)
+                    Text("Submitted: ${item.optString("submitted_at").ifBlank { "Not submitted" }}", color = Muted, fontSize = 10.sp)
+                }
             }
-        }, enabled = !loading && !submitted, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "Submitting..." else "Submit Test") }
+        }
     }
 }
 
@@ -610,6 +645,8 @@ fun MltExamApp(context: Context) {
     var showPractice by remember { mutableStateOf(false) }
     var showExamManager by remember { mutableStateOf(false) }
     var showMockTests by remember { mutableStateOf(false) }
+    var showMyResults by remember { mutableStateOf(false) }
+    var myResults by remember { mutableStateOf(org.json.JSONArray()) }
     var activeExam by remember { mutableStateOf<JSONObject?>(null) }
     var mockExams by remember { mutableStateOf(org.json.JSONArray()) }
     var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
@@ -633,13 +670,17 @@ fun MltExamApp(context: Context) {
             }
         } else if (signedIn && role == "student" && showPractice) {
             PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
+        } else if (signedIn && role == "student" && showMyResults) {
+            MyResultsScreen(results = myResults, onBack = { showMyResults = false }, loading = loading, message = message)
         } else if (signedIn && activeExam != null) {
-            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, onSubmit = { answerData ->
+            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, message = message, onSubmit = { answerData ->
                 scope.launch { loading = true; try {
                     val token = SecureSession.load(context)?.optString("access_token").orEmpty()
                     val result = AuthApi.submitExam(token, activeExam!!.optString("attempt_id"), answerData)
                     message = "Test submitted! Score: " + result.optString("score") + " • Correct: " + result.optString("correct") + " • Wrong: " + result.optString("wrong")
                     activeExam = null
+                    myResults = AuthApi.myResults(token)
+                    showMyResults = true
                 } catch (e: Exception) { message = e.message ?: "Could not submit test." }
                 loading = false }
             })
@@ -744,7 +785,17 @@ fun MltExamApp(context: Context) {
                                 })
                             }
                             Box(Modifier.weight(1f)) {
-                                FeatureTile("My Results", "Scores and answer review", "COMING SOON", "📈")
+                                FeatureTile("My Results", "Scores and answer review", "OPEN", "📈", onClick = {
+                                    scope.launch {
+                                        loading = true; message = ""
+                                        try {
+                                            val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                                            myResults = AuthApi.myResults(token)
+                                            showMyResults = true
+                                        } catch (e: Exception) { message = e.message ?: "Could not load results." }
+                                        loading = false
+                                    }
+                                })
                             }
                         }
                         FeatureTile("Explore Subjects", "Hematology • Biochemistry • Microbiology", "COMING SOON", "🔬")
