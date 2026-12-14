@@ -81,7 +81,18 @@ private fun LinkedProfilePhoto(modifier: Modifier = Modifier) {
                     val candidate = client.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) null
                         else response.body?.bytes()?.let { bytes ->
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { original ->
+                                // Center-crop to a square, then trim the edges slightly for a closer portrait.
+                                val side = minOf(original.width, original.height)
+                                val left = (original.width - side) / 2
+                                val top = (original.height - side) / 2
+                                val square = android.graphics.Bitmap.createBitmap(original, left, top, side, side)
+                                val inset = (side * 0.09f).toInt()
+                                val closeCrop = android.graphics.Bitmap.createBitmap(
+                                    square, inset, inset, side - inset * 2, side - inset * 2
+                                )
+                                closeCrop.asImageBitmap()
+                            }
                         }
                     }
                     if (candidate != null) {
