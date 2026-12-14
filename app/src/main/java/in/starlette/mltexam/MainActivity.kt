@@ -1717,48 +1717,33 @@ fun MltExamApp(context: Context) {
                         }
                     }
 
-                    // Separate profile identity and motivation panels for a cleaner dashboard.
+                    // A personal note from the app owner, with the portrait beside the message.
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color.White,
                         shape = RoundedCornerShape(22.dp),
-                        shadowElevation = 2.dp
+                        shadowElevation = 3.dp
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            LinkedProfilePhoto(Modifier.size(76.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("YOUR PROFILE", color = Muted, fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                                Text(accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } },
-                                    color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text("MLT Exam Learner", color = Muted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFFF0ECFF),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 17.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(color = Color(0xFFE1D8FF), shape = RoundedCornerShape(14.dp)) {
-                                Text("✦", modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    color = Purple, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("Dream Big. Stay Consistent.", color = Color(0xFF4526A6),
-                                    fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                                Text("Every question brings you closer to your goal.",
-                                    color = Color(0xFF62577E), fontSize = 12.sp, lineHeight = 17.sp)
+                            LinkedProfilePhoto(Modifier.size(88.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text("A MESSAGE FROM THE FOUNDER", color = Purple,
+                                    fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp)
+                                Text("Dream Big. Stay Consistent.",
+                                    color = Ink, fontSize = 16.sp, lineHeight = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold)
+                                Text("Believe in yourself, keep learning and never give up. Every question takes you one step closer to your dream.",
+                                    color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                                Text("— Team MLT Exam", color = Purple,
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
