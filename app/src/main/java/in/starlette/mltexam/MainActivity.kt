@@ -1705,23 +1705,60 @@ fun MltExamApp(context: Context) {
                                         color = Color.White, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    LinkedProfilePhoto(Modifier.size(64.dp))
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("Hello, " + accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } } + " 👋",
-                                            color = Color.White, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
-                                        Text("Dream Big. Stay Consistent.",
-                                            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                Text("Every question brings you closer to your goal.",
-                                    color = Color(0xFFF0EAFF), fontSize = 12.sp, lineHeight = 17.sp)
+                                Text("Hello, " + accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } } + " 👋",
+                                    color = Color.White, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(if (role == "admin") "Everything in control." else "Learn today. Lead tomorrow. ✨",
                                     color = Color.White.copy(alpha = 0.96f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(if (role == "admin") "Manage question banks, publish exams and track student progress."
                                     else "Practice smarter, take mock tests and track your progress in one place.",
                                     color = Color(0xFFF0EAFF), fontSize = 13.sp, lineHeight = 19.sp)
                                 Text(accountEmail, color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    // Separate profile identity and motivation panels for a cleaner dashboard.
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color.White,
+                        shape = RoundedCornerShape(22.dp),
+                        shadowElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            LinkedProfilePhoto(Modifier.size(76.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("YOUR PROFILE", color = Muted, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                                Text(accountName.ifBlank { accountEmail.substringBefore("@").ifBlank { "Learner" } },
+                                    color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                Text("MLT Exam Learner", color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFFF0ECFF),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 17.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(color = Color(0xFFE1D8FF), shape = RoundedCornerShape(14.dp)) {
+                                Text("✦", modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    color = Purple, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("Dream Big. Stay Consistent.", color = Color(0xFF4526A6),
+                                    fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Every question brings you closer to your goal.",
+                                    color = Color(0xFF62577E), fontSize = 12.sp, lineHeight = 17.sp)
                             }
                         }
                     }
