@@ -817,10 +817,24 @@ private fun MockTestsScreen(exams: org.json.JSONArray, onBack: () -> Unit, onSta
 }
 
 @Composable
-private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Unit, onBack: () -> Unit, loading: Boolean, message: String) {
+private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Unit, onProgress: (JSONObject, Int) -> Unit, onBack: () -> Unit, loading: Boolean, message: String) {
     val questions = data.optJSONArray("questions") ?: org.json.JSONArray()
-    val answers = remember { mutableStateMapOf<String, Int>() }
-    var index by remember { mutableIntStateOf(0) }
+    val answers = remember(data) {
+        mutableStateMapOf<String, Int>().apply {
+            val saved = data.optJSONArray("_saved_answers") ?: org.json.JSONArray()
+            for (i in 0 until saved.length()) {
+                val item = saved.optJSONObject(i) ?: continue
+                val id = item.optString("question_id")
+                if (id.isNotBlank() && item.optInt("selected_option", -1) in 0..3) put(id, item.optInt("selected_option"))
+            }
+        }
+    }
+    var index by remember(data) { mutableIntStateOf(data.optInt("_saved_index", 0).coerceIn(0, (questions.length() - 1).coerceAtLeast(0))) }
+    fun persistProgress() {
+        val arr = org.json.JSONArray()
+        answers.forEach { (id, choice) -> arr.put(JSONObject().put("question_id", id).put("selected_option", choice)) }
+        onProgress(JSONObject().put("answers", arr), index)
+    }
     val durationSeconds = data.optInt("duration_minutes", 60) * 60
     val startedAt = data.optLong("started_at_epoch", System.currentTimeMillis() / 1000L)
     var remaining by remember { mutableIntStateOf((durationSeconds - (System.currentTimeMillis() / 1000L - startedAt)).coerceAtLeast(0L).toInt()) }
@@ -844,17 +858,17 @@ private fun MockExamAttemptScreen(data: JSONObject, onSubmit: (JSONObject) -> Un
             Text(q.optString("question_text"), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
             val opts = q.optJSONArray("options") ?: org.json.JSONArray()
             for (i in 0 until minOf(4, opts.length())) {
-                Row(Modifier.fillMaxWidth().clickable { answers[q.optString("id")] = i }
+                Row(Modifier.fillMaxWidth().clickable { answers[q.optString("id")] = i; persistProgress() }
                     .background(if (answers[q.optString("id")] == i) Color(0xFFECE7FF) else Color.White, RoundedCornerShape(12.dp))
                     .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(answers[q.optString("id")] == i, { answers[q.optString("id")] = i })
+                    RadioButton(answers[q.optString("id")] == i, { answers[q.optString("id")] = i; persistProgress() })
                     Text("${listOf("A","B","C","D")[i]}. ${opts.optString(i)}", color = Ink, fontSize = 13.sp)
                 }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            OutlinedButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) { Text("Previous") }
-            Button(onClick = { index = (index + 1).coerceAtMost(questions.length() - 1) }, enabled = index < questions.length() - 1) { Text("Next") }
+            OutlinedButton(onClick = { index = (index - 1).coerceAtLeast(0); persistProgress() }, enabled = index > 0) { Text("Previous") }
+            Button(onClick = { index = (index + 1).coerceAtMost(questions.length() - 1); persistProgress() }, enabled = index < questions.length() - 1) { Text("Next") }
         }
         if (message.isNotBlank()) Text(message, color = Color(0xFFB3261E), fontSize = 12.sp)
         Button(onClick = {
@@ -1031,7 +1045,11 @@ fun MltExamApp(context: Context) {
         } else if (signedIn && role == "student" && showMyResults) {
             MyResultsScreen(results = myResults, onBack = { showMyResults = false }, onReview = { attemptId -> scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); reviewData = AuthApi.reviewAttempt(token, attemptId) } catch(e: Exception) { message = e.message ?: "Could not load answer review." }; loading = false } }, loading = loading, message = message)
         } else if (signedIn && activeExam != null) {
-            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, message = message, onSubmit = { answerData ->
+            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, message = message, onProgress = { progress, qIndex ->
+                activeExam?.put("_saved_answers", progress.optJSONArray("answers"))
+                activeExam?.put("_saved_index", qIndex)
+                activeExam?.let { SecureSession.saveActive(context, it) }
+            }, onSubmit = { answerData ->
                 scope.launch { loading = true; try {
                     val token = SecureSession.load(context)?.optString("access_token").orEmpty()
                     val result = AuthApi.submitExam(token, activeExam!!.optString("attempt_id"), answerData)
