@@ -67,17 +67,30 @@ private fun LinkedProfilePhoto(modifier: Modifier = Modifier) {
     var photo by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
         photo = withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder()
-                    .url("https://i.supaimg.com/2f3bf7f4-9bd6-472f-8f3a-aee640b988bf/d0c6a1fa-6e8a-476e-8f2d-3a32c794ae36.jpg")
-                    .get().build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null
-                    else response.body?.byteStream()?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+            val photoUrls = listOf(
+                "https://res.cloudinary.com/dtz0urit6/image/upload/q_auto:best,f_jpg/cloudinary-tools-uploads/tx1wgcibdzkv2yfoquj0",
+                "https://res.cloudinary.com/zhkvtifb/image/upload/f_auto,q_auto/1000009228",
+                "https://i.supaimg.com/2f3bf7f4-9bd6-472f-8f3a-aee640b988bf/d0c6a1fa-6e8a-476e-8f2d-3a32c794ae36.jpg"
+            )
+            var loaded: androidx.compose.ui.graphics.ImageBitmap? = null
+            for (photoUrl in photoUrls) {
+                try {
+                    val request = Request.Builder().url(photoUrl)
+                        .header("User-Agent", "MLT-Exam-Android")
+                        .get().build()
+                    val candidate = client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) null
+                        else response.body?.bytes()?.let { bytes ->
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }
                     }
-                }
-            } catch (_: Exception) { null }
+                    if (candidate != null) {
+                        loaded = candidate
+                        break
+                    }
+                } catch (_: Exception) { }
+            }
+            loaded
         }
     }
     if (photo != null) {
