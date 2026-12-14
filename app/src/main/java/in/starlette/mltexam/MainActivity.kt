@@ -164,6 +164,22 @@ private object AuthApi {
         post("/auth/v1/recover", JSONObject().put("email", email.trim()))
     }
 
+
+    suspend fun getQuestions(token: String): org.json.JSONArray = withContext(Dispatchers.IO) {
+        check(base.startsWith("https://") && apiKey.isNotBlank()) { "Supabase config missing." }
+        val request = Request.Builder()
+            .url(base + "/rest/v1/questions?select=id,subject,topic,question_text,options,correct_option,explanation,difficulty&is_published=eq.true&order=created_at.desc")
+            .header("apikey", apiKey)
+            .header("Authorization", "Bearer " + token)
+            .header("Accept", "application/json")
+            .get().build()
+        client.newCall(request).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Could not load questions (" + res.code + "). " + raw.take(180))
+            org.json.JSONArray(raw)
+        }
+    }
+
     suspend fun addQuestion(token: String, subject: String, topic: String, question: String,
         options: List<String>, correct: Int, explanation: String, difficulty: String, published: Boolean) {
         val payload = JSONObject()
@@ -285,6 +301,106 @@ private fun QuestionBankScreen(
     }
 }
 
+
+@Composable
+private fun PracticeScreen(
+    questions: org.json.JSONArray,
+    onBack: () -> Unit
+) {
+    var selectedSubject by remember { mutableStateOf("All") }
+    var index by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableIntStateOf(-1) }
+    var checked by remember { mutableStateOf(false) }
+    val subjects = remember(questions.length()) {
+        val values = linkedSetOf("All")
+        for (i in 0 until questions.length()) values.add(questions.optJSONObject(i)?.optString("subject").orEmpty())
+        values.filter { it.isNotBlank() }.toList()
+    }
+    val filtered = remember(questions.length(), selectedSubject) {
+        (0 until questions.length()).mapNotNull { questions.optJSONObject(it) }
+            .filter { selectedSubject == "All" || it.optString("subject") == selectedSubject }
+    }
+    val item = filtered.getOrNull(index)
+    Scaffold(containerColor = Canvas) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("←  Back to dashboard") }
+            Text("Practice MCQs", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text("Choose a subject and practice published questions.", color = Muted, fontSize = 13.sp)
+            if (subjects.size > 1) {
+                Text("SUBJECT", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    subjects.forEach { subject ->
+                        FilterChip(selected = selectedSubject == subject, onClick = {
+                            selectedSubject = subject; index = 0; selected = -1; checked = false
+                        }, label = { Text(subject) })
+                    }
+                }
+            }
+            if (item == null) {
+                Surface(color = Color.White, shape = RoundedCornerShape(20.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("No published questions yet", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Ask your administrator to publish questions in the Question Bank.", color = Muted, fontSize = 13.sp)
+                    }
+                }
+            } else {
+                val options = item.optJSONArray("options") ?: org.json.JSONArray()
+                Surface(color = Color.White, shape = RoundedCornerShape(20.dp), shadowElevation = 1.dp) {
+                    Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(item.optString("subject"), color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(item.optString("difficulty"), color = Muted, fontSize = 11.sp)
+                        }
+                        Text(item.optString("topic"), color = Muted, fontSize = 11.sp)
+                        Text("Question ${index + 1} of ${filtered.size}", color = Muted, fontSize = 11.sp)
+                        Text(item.optString("question_text"), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp)
+                        for (i in 0 until minOf(options.length(), 4)) {
+                            val label = listOf("A", "B", "C", "D")[i]
+                            val isCorrect = checked && i == item.optInt("correct_option", -1)
+                            val isWrong = checked && selected == i && i != item.optInt("correct_option", -1)
+                            val bg = when { isCorrect -> Color(0xFFE4F5E9); isWrong -> Color(0xFFFFE9E7); selected == i -> Color(0xFFECE7FF); else -> Canvas }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable(enabled = !checked) { selected = i },
+                                color = bg, shape = RoundedCornerShape(13.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, if (selected == i || isCorrect) Purple else Color(0xFFE7E5EF))
+                            ) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected == i, onClick = { if (!checked) selected = i }, enabled = !checked)
+                                    Text("$label. ${options.optString(i)}", color = Ink, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        if (checked) {
+                            val correct = selected == item.optInt("correct_option", -1)
+                            Text(if (correct) "Correct answer! 🎉" else "Not quite. Try the next question.",
+                                color = if (correct) Color(0xFF267343) else Color(0xFFB3261E), fontWeight = FontWeight.Bold)
+                            if (item.optString("explanation").isNotBlank()) {
+                                Text("Explanation: " + item.optString("explanation"), color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                if (!checked) checked = true
+                                else {
+                                    index = (index + 1) % filtered.size
+                                    selected = -1; checked = false
+                                }
+                            },
+                            enabled = checked || selected >= 0,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) { Text(if (checked) if (index == filtered.lastIndex) "Finish / Restart" else "Next Question" else "Check Answer") }
+                    }
+                }
+            }
+            Text("Practice mode • Answers and explanations appear after checking.", color = Muted, fontSize = 11.sp)
+        }
+    }
+}
+
 @Composable
 fun MltExamApp(context: Context) {
     var name by remember { mutableStateOf("") }
@@ -296,7 +412,7 @@ fun MltExamApp(context: Context) {
     var role by remember { mutableStateOf("student") }
     var accountEmail by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    var showQuestionBank by remember { mutableStateOf(false) }
+    var showQuestionBank by remember { mutableStateOf(false) }\n    var showPractice by remember { mutableStateOf(false) }\n    var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
     var questionSaved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -315,7 +431,7 @@ fun MltExamApp(context: Context) {
             Box(Modifier.fillMaxSize().background(Canvas), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Purple)
             }
-        } else if (signedIn && role == "admin" && showQuestionBank) {
+        } else if (signedIn && role == "student" && showPractice) {\n            PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })\n        } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
                 onBack = { showQuestionBank = false },
                 onSave = { subject, topic, question, options, correct, explanation, difficulty, published ->
@@ -388,7 +504,7 @@ fun MltExamApp(context: Context) {
                                 fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                             Text("Build your skills", color = Purple, fontSize = 11.sp)
                         }
-                        FeatureTile("Practice MCQs", "Topic-wise questions for daily practice", "COMING SOON", "🎯")
+                        FeatureTile("Practice MCQs", "Topic-wise questions for daily practice", "OPEN", "🎯", onClick = {\n                            scope.launch {\n                                loading = true\n                                try {\n                                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()\n                                    practiceQuestions = AuthApi.getQuestions(token)\n                                    showPractice = true\n                                } catch (e: Exception) { message = e.message ?: "Could not load questions." }\n                                loading = false\n                            }\n                        })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)) {
                                 FeatureTile("Mock Tests", "Full-length exam practice", "COMING SOON", "⏱️")
