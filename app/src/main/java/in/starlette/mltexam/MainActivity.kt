@@ -1034,6 +1034,7 @@ fun MltExamApp(context: Context) {
     var adminResults by remember { mutableStateOf(org.json.JSONArray()) }
     var reviewData by remember { mutableStateOf<JSONObject?>(null) }
     var activeExam by remember { mutableStateOf<JSONObject?>(null) }
+    var confirmLeaveExam by remember { mutableStateOf(false) }
     var mockExams by remember { mutableStateOf(org.json.JSONArray()) }
     var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
     var questionSaved by remember { mutableStateOf(false) }
@@ -1061,7 +1062,7 @@ fun MltExamApp(context: Context) {
             showPerformance -> showPerformance = false
             showAdminResults -> showAdminResults = false
             showMyResults -> showMyResults = false
-            activeExam != null -> activeExam = null
+            activeExam != null -> confirmLeaveExam = true
             showExamManager -> showExamManager = false
             showMockTests -> showMockTests = false
             showQuestionBank -> showQuestionBank = false
@@ -1069,6 +1070,21 @@ fun MltExamApp(context: Context) {
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, background = Canvas, surface = Color.White, onSurface = Ink)) {
+        if (confirmLeaveExam && activeExam != null) {
+            AlertDialog(
+                onDismissRequest = { confirmLeaveExam = false },
+                title = { Text("Leave this exam?") },
+                text = { Text("Your answers and timer are saved. You can resume this exam later from where you left.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmLeaveExam = false; activeExam = null }) {
+                        Text("Leave exam", color = Purple)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmLeaveExam = false }) { Text("Continue exam") }
+                }
+            )
+        }
         if (loading) {
             Box(Modifier.fillMaxSize().background(Canvas), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Purple)
@@ -1103,7 +1119,7 @@ fun MltExamApp(context: Context) {
         } else if (signedIn && role == "student" && showMyResults) {
             MyResultsScreen(results = myResults, onBack = { showMyResults = false }, onReview = { attemptId -> scope.launch { loading = true; try { val token = SecureSession.load(context)?.optString("access_token").orEmpty(); reviewData = AuthApi.reviewAttempt(token, attemptId) } catch(e: Exception) { message = e.message ?: "Could not load answer review." }; loading = false } }, loading = loading, message = message)
         } else if (signedIn && activeExam != null) {
-            MockExamAttemptScreen(data = activeExam!!, onBack = { activeExam = null }, loading = loading, message = message, onProgress = { progress, qIndex ->
+            MockExamAttemptScreen(data = activeExam!!, onBack = { confirmLeaveExam = true }, loading = loading, message = message, onProgress = { progress, qIndex ->
                 activeExam?.put("_saved_answers", progress.optJSONArray("answers"))
                 activeExam?.put("_saved_index", qIndex)
                 activeExam?.let { SecureSession.saveActive(context, it) }
