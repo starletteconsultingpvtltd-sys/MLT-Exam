@@ -413,7 +413,9 @@ fun MltExamApp(context: Context) {
     var role by remember { mutableStateOf("student") }
     var accountEmail by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    var showQuestionBank by remember { mutableStateOf(false) }\n    var showPractice by remember { mutableStateOf(false) }\n    var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
+    var showQuestionBank by remember { mutableStateOf(false) }
+    var showPractice by remember { mutableStateOf(false) }
+    var practiceQuestions by remember { mutableStateOf(org.json.JSONArray()) }
     var questionSaved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -432,7 +434,9 @@ fun MltExamApp(context: Context) {
             Box(Modifier.fillMaxSize().background(Canvas), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Purple)
             }
-        } else if (signedIn && role == "student" && showPractice) {\n            PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })\n        } else if (signedIn && role == "admin" && showQuestionBank) {
+        } else if (signedIn && role == "student" && showPractice) {
+            PracticeScreen(questions = practiceQuestions, onBack = { showPractice = false })
+        } else if (signedIn && role == "admin" && showQuestionBank) {
             QuestionBankScreen(
                 onBack = { showQuestionBank = false },
                 onSave = { subject, topic, question, options, correct, explanation, difficulty, published ->
@@ -505,7 +509,17 @@ fun MltExamApp(context: Context) {
                                 fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                             Text("Build your skills", color = Purple, fontSize = 11.sp)
                         }
-                        FeatureTile("Practice MCQs", "Topic-wise questions for daily practice", "OPEN", "🎯", onClick = {\n                            scope.launch {\n                                loading = true\n                                try {\n                                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()\n                                    practiceQuestions = AuthApi.getQuestions(token)\n                                    showPractice = true\n                                } catch (e: Exception) { message = e.message ?: "Could not load questions." }\n                                loading = false\n                            }\n                        })
+                        FeatureTile("Practice MCQs", "Topic-wise questions for daily practice", "OPEN", "🎯", onClick = {
+                            scope.launch {
+                                loading = true
+                                try {
+                                    val token = SecureSession.load(context)?.optString("access_token").orEmpty()
+                                    practiceQuestions = AuthApi.getQuestions(token)
+                                    showPractice = true
+                                } catch (e: Exception) { message = e.message ?: "Could not load questions." }
+                                loading = false
+                            }
+                        })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Box(Modifier.weight(1f)) {
                                 FeatureTile("Mock Tests", "Full-length exam practice", "COMING SOON", "⏱️")
