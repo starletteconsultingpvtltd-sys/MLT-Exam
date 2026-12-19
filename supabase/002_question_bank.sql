@@ -10,7 +10,7 @@ create table if not exists public.questions (
     correct_option integer not null check (correct_option between 0 and 3),
     explanation text not null default '',
     difficulty text not null default 'Medium'
-        check (difficulty in ('Easy', 'Medium', 'Hard')),
+        check (difficulty in ('Easy', 'Medium', 'Hard', 'Advanced')),
     is_published boolean not null default false,
     created_by uuid not null default auth.uid() references auth.users(id),
     created_at timestamptz not null default now(),
