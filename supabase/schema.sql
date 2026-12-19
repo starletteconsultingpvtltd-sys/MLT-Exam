@@ -51,7 +51,7 @@ create table if not exists public.questions (
   category_id uuid references public.exam_categories(id) on delete set null,
   subject text,
   topic text,
-  difficulty text check (difficulty in ('easy','medium','hard','advanced')),
+  difficulty text not null default 'Medium' check (difficulty in ('Easy','Medium','Hard','Advanced')),
   language text not null default 'en',
   question_text text not null,
   option_a text not null,
