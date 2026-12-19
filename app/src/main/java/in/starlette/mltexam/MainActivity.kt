@@ -356,7 +356,7 @@ private object AuthApi {
             .put("options", org.json.JSONArray(options))
             .put("correct_option", correct)
             .put("explanation", explanation.trim())
-            .put("difficulty", difficulty)
+            .put("difficulty", normalizeQuestionDifficulty(difficulty))
             .put("is_published", published)
         post("/rest/v1/questions", payload, token)
     }
@@ -802,6 +802,16 @@ private fun parseQuestionPdfText(input: String): String {
     return (listOf(header) + records).joinToString("\n") { row -> row.joinToString(",") { csvCell(it) } }
 }
 
+private fun normalizeQuestionDifficulty(value: String): String {
+    return when (value.trim().lowercase().replace('_', ' ').replace('-', ' ')) {
+        "easy", "beginner" -> "Easy"
+        "medium", "moderate", "normal" -> "Medium"
+        "hard", "difficult", "very hard", "advanced clinical application" -> "Hard"
+        "advanced", "expert" -> "Advanced"
+        else -> "Medium"
+    }
+}
+
 private fun parseQuestionCsv(input: String): List<List<String>> {
     val rows = mutableListOf<List<String>>()
     val row = mutableListOf<String>()
@@ -865,7 +875,29 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
         }
     }
     val parsed = remember(csv) { parseQuestionCsv(csv) }
-    val dataRows = parsed.drop(1).filter { it.size >= 8 && it[0].isNotBlank() && it[2].isNotBlank() }
+    val header = parsed.firstOrNull().orEmpty().map { it.trim().lowercase().replace(Regex("[^a-z0-9]+"), "") }
+    fun column(vararg names: String, fallback: Int): Int {
+        val found = header.indexOfFirst { it in names }
+        return if (found >= 0) found else fallback
+    }
+    val indexes = listOf(
+        column("subject", fallback = 0), column("topic", fallback = 1),
+        column("question", "questiontext", fallback = 2),
+        column("a", "optiona", "option1", fallback = 3),
+        column("b", "optionb", "option2", fallback = 4),
+        column("c", "optionc", "option3", fallback = 5),
+        column("d", "optiond", "option4", fallback = 6),
+        column("correct", "correctanswer", "correctoption", "answer", fallback = 7),
+        column("explanation", fallback = 8), column("difficulty", "level", fallback = 9)
+    )
+    val dataRows = parsed.drop(1).mapNotNull { cells ->
+        fun cell(index: Int) = cells.getOrElse(index) { "" }.trim()
+        val normalized = indexes.map { cell(it) }
+        if (normalized[0].isNotBlank() && normalized[2].isNotBlank() &&
+            (3..6).all { normalized[it].isNotBlank() } &&
+            normalized[7].uppercase() in setOf("A", "B", "C", "D", "0", "1", "2", "3")) normalized
+        else null
+    }
     Scaffold(containerColor = Canvas) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -909,15 +941,19 @@ private fun BulkImportScreen(onBack: () -> Unit, loading: Boolean, message: Stri
                 dataRows.forEach { cells ->
                     val answer = cells[7].trim().uppercase()
                     val correct = when (answer) { "A" -> 0; "B" -> 1; "C" -> 2; "D" -> 3; else -> answer.toIntOrNull() ?: -1 }
-                    if (correct in 0..3 && (4..6).all { cells[it].isNotBlank() }) {
+                    if (correct in 0..3) {
                         payload.put(JSONObject().put("subject", cells[0]).put("topic", cells[1])
                             .put("question_text", cells[2]).put("options", org.json.JSONArray(listOf(cells[3],cells[4],cells[5],cells[6])))
-                            .put("correct_option", correct).put("explanation", cells.getOrElse(8) { "" })
-                            .put("difficulty", cells.getOrElse(9) { "Medium" }.ifBlank { "Medium" })
+                            .put("correct_option", correct).put("explanation", cells[8])
+                            .put("difficulty", normalizeQuestionDifficulty(cells[9]))
                             .put("is_published", publish))
                     }
                 }
-                onImport(payload, publish)
+                if (payload.length() == 0) {
+                    fileMessage = "No valid questions found. Check the CSV header, four options, and Correct column (A/B/C/D)."
+                } else {
+                    onImport(payload, publish)
+                }
             }, enabled = !loading && dataRows.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 Text(if (loading) "Importing..." else "Import Questions")
             }
